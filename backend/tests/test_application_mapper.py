@@ -10,6 +10,8 @@ from app.agents.schemas.application import (
     Workflow,
 )
 
+from app.agents.schemas.discovery import DiscoveryStatus
+
 
 class MockGateway:
 
@@ -34,33 +36,39 @@ class MockGateway:
 def discovery_data():
 
     return {
-        "url": "https://example.com/",
-        "title": "Example Auction",
-        "status": 200,
-
-        "links": [
+        "target_url": "https://example.com/",
+        "visited_pages": [
             {
-                "text": "Auctions",
-                "href": "https://example.com/auctions",
+                "url": "https://example.com/",
+                "title": "Example Auction",
+                "status": 200,
+
+                "links": [
+                    {
+                        "text": "Auctions",
+                        "href": "https://example.com/auctions",
+                    }
+                ],
+
+                "buttons": [
+                    {
+                        "text": "Place Bid",
+                        "type": "submit",
+                    }
+                ],
+
+                "forms": [],
+
+                "headings": [
+                    {
+                        "tag": "H1",
+                        "text": "Live Auction",
+                    }
+                ],
             }
         ],
 
-        "buttons": [
-            {
-                "text": "Place Bid",
-                "type": "submit",
-            }
-        ],
-
-        "forms": [],
-        "headings": [
-            {
-                "tag": "H1",
-                "text": "Live Auction",
-            }
-        ],
-
-        "requests": [
+        "network_requests": [
             {
                 "url": "https://example.com/api/auction/bid",
                 "method": "POST",
@@ -68,7 +76,7 @@ def discovery_data():
             }
         ],
 
-        "responses": [
+        "network_responses": [
             {
                 "url": "https://example.com/api/auction/bid",
                 "status": 200,
@@ -77,13 +85,16 @@ def discovery_data():
         ],
 
         "failed_requests": [],
-        "websockets": [
+
+        "websocket_connections": [
             {
                 "url": "wss://example.com/ws/auction",
             }
         ],
 
-        "discovery_status": "completed",
+        "discovery_errors": [],
+        "discovery_status": DiscoveryStatus.COMPLETED.value,
+        "pages_visited": 1,
     }
 
 
@@ -119,16 +130,18 @@ async def test_application_mapping(discovery_data):
 
     mapper = ApplicationMapper(gateway)
 
-    result = await mapper.map_application(discovery_data)
+    result = await mapper.map_application(
+        discovery_data,
+        application_name="Example Auction",
+    )
 
     assert result.application_name == "Example Auction"
-
     assert len(result.pages) == 1
-
     assert len(result.api_endpoints) == 1
 
     assert result.api_endpoints[0].path == "/api/auction/bid"
 
+    # No WebSocket was proposed by the LLM.
     assert len(result.websocket_connections) == 0
 
     assert result.pages[0].evidence[0].evidence_type.value == "observed"
@@ -158,8 +171,12 @@ async def test_invented_endpoint_is_rejected(discovery_data):
 
     mapper = ApplicationMapper(gateway)
 
-    result = await mapper.map_application(discovery_data)
+    result = await mapper.map_application(
+        discovery_data,
+        application_name="Example Auction",
+    )
 
+    # Only the endpoint observed by Playwright survives.
     assert len(result.api_endpoints) == 1
 
     assert result.api_endpoints[0].path == "/api/auction/bid"
@@ -186,8 +203,12 @@ async def test_invented_websocket_is_rejected(discovery_data):
 
     mapper = ApplicationMapper(gateway)
 
-    result = await mapper.map_application(discovery_data)
+    result = await mapper.map_application(
+        discovery_data,
+        application_name="Example Auction",
+    )
 
+    # Only the observed WebSocket survives.
     assert len(result.websocket_connections) == 1
 
     assert (
@@ -208,7 +229,10 @@ async def test_mapper_sends_structured_request(discovery_data):
 
     mapper = ApplicationMapper(gateway)
 
-    await mapper.map_application(discovery_data)
+    await mapper.map_application(
+        discovery_data,
+        application_name="Example Auction",
+    )
 
     assert gateway.request is not None
 

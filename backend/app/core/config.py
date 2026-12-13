@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     LLM_REQUEST_DEADLINE_SECONDS: float = 120.0
     LLM_PROVIDER_TIMEOUT_SECONDS: float = 45.0
     
+    # Database
+    DATABASE_PATH: str = "data/kakarot.db"
     
     model_config = SettingsConfigDict(
         env_file=".env",

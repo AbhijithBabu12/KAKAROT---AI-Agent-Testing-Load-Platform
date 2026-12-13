@@ -7,10 +7,13 @@ from app.agents.schemas.application import (
     ApplicationMap,
     PageInfo,
     APIEndpoint,
+    Workflow,
     WebSocketInfo,
     DiscoveryEvidence,
     EvidenceType,
 )
+
+from app.agents.schemas.discovery import DiscoveryResult
 
 from app.agents.discovery.prompts import (
     APPLICATION_MAPPING_SYSTEM_PROMPT,
@@ -25,13 +28,14 @@ class ApplicationMapper:
     async def map_application(
         self,
         discovery_data: dict,
+        application_name: str,
     ) -> ApplicationMap:
 
-        # Prepare the evidence for the LLM.
+        discovery = DiscoveryResult.model_validate(discovery_data)
+
         evidence_json = json.dumps(
-            discovery_data,
+            discovery.model_dump(mode="json"),
             indent=2,
-            default=str,
         )
 
         request = LLMRequest(
@@ -43,8 +47,9 @@ class ApplicationMapper:
                 LLMMessage(
                     role="user",
                     content=(
-                        "Analyze the following website discovery "
-                        "evidence and generate an ApplicationMap.\n\n"
+                        f"Application name: {application_name}\n\n"
+                        "Analyze this discovery evidence and generate "
+                        "an ApplicationMap.\n\n"
                         f"{evidence_json}"
                     ),
                 ),
@@ -54,85 +59,114 @@ class ApplicationMapper:
             response_format="json_object",
         )
 
-        # Generate structured output through our existing gateway.
         result = await self.gateway.generate_structured(
             request=request,
             output_schema=ApplicationMap,
         )
 
-        # Never trust the LLM's claims about observed functionality.
         return self._validate_observations(
             result.data,
-            discovery_data,
+            discovery,
+            application_name,
         )
 
     def _validate_observations(
         self,
         application_map: ApplicationMap,
-        discovery_data: dict,
+        discovery: DiscoveryResult,
+        application_name: str,
     ) -> ApplicationMap:
 
-        observed_url = discovery_data["url"]
+        # ---------------------------------------------
+        # 1. Build observed pages
+        # ---------------------------------------------
 
-        # --------------------------------------------------
-        # 1. Validate the visited page
-        # --------------------------------------------------
+        observed_pages = []
 
-        page_evidence = DiscoveryEvidence(
-            evidence_type=EvidenceType.OBSERVED,
-            source=f"page:{observed_url}",
-            description=(
-                f"Browser visited {observed_url}. "
-                f"Page title: {discovery_data.get('title')}"
-            ),
-            confidence=1.0,
-        )
+        for page in discovery.visited_pages:
 
-        observed_page = PageInfo(
-            name=(
-                discovery_data.get("title")
-                or urlparse(observed_url).hostname
-                or "Unknown Page"
-            ),
-            url=observed_url,
-            title=discovery_data.get("title"),
-            elements=self._extract_elements(discovery_data),
-            evidence=[page_evidence],
-        )
+            url = str(page.url)
 
-        # --------------------------------------------------
-        # 2. Build the actual captured API request set
-        # --------------------------------------------------
+            evidence = DiscoveryEvidence(
+                evidence_type=EvidenceType.OBSERVED,
+                source=f"page:{url}",
+                description=f"Browser visited {url}",
+                confidence=1.0,
+            )
+
+            elements = []
+
+            for button in page.buttons:
+                if button.get("text"):
+                    elements.append(
+                        f"Button: {button['text']}"
+                    )
+
+            for heading in page.headings:
+                if heading.get("text"):
+                    elements.append(
+                        f"{heading.get('tag')}: "
+                        f"{heading['text']}"
+                    )
+
+            for form in page.forms:
+                elements.append(
+                    f"Form: {form.get('method')} "
+                    f"{form.get('action')}"
+                )
+
+            for link in page.links:
+                if link.get("text"):
+                    elements.append(
+                        f"Link: {link['text']} "
+                        f"({link.get('href')})"
+                    )
+
+            observed_pages.append(
+                PageInfo(
+                    name=page.title or urlparse(url).path or application_name,
+                    url=page.url,
+                    title=page.title,
+                    elements=elements,
+                    evidence=[evidence],
+                )
+            )
+
+        observed_page_urls = {
+            str(page.url)
+            for page in discovery.visited_pages
+        }
+
+        # ---------------------------------------------
+        # 2. Build observed API request index
+        # ---------------------------------------------
 
         observed_requests = {}
 
-        for item in discovery_data.get("requests", []):
+        for request in discovery.network_requests:
 
-            if item.get("resource_type") not in ("fetch", "xhr"):
+            if request.resource_type not in ("fetch", "xhr"):
                 continue
 
-            parsed = urlparse(item["url"])
+            parsed = urlparse(request.url)
 
             path = parsed.path or "/"
 
-            if parsed.query:
-                path += f"?{parsed.query}"
+            key = (
+                request.method.upper(),
+                path,
+            )
 
-            method = item["method"].upper()
+            observed_requests[key] = request
 
-            key = (method, path)
-
-            observed_requests[key] = item
-
-        # Index responses to enrich endpoint metadata.
         responses = {
-            item["url"]: item
-            for item in discovery_data.get("responses", [])
+            response.url: response
+            for response in discovery.network_responses
         }
 
-        # --------------------------------------------------
-        # 3. Accept only endpoints that were actually captured
-        # --------------------------------------------------
+        # ---------------------------------------------
+        # 3. Validate API endpoints
+        # ---------------------------------------------
 
         validated_endpoints = []
 
@@ -142,27 +176,17 @@ class ApplicationMapper:
 
             path = parsed.path or "/"
 
-            if parsed.query:
-                path += f"?{parsed.query}"
+            key = (
+                endpoint.method.upper(),
+                path,
+            )
 
-            key = (endpoint.method.upper(), path)
+            captured = observed_requests.get(key)
 
-            captured_request = observed_requests.get(key)
-
-            if not captured_request:
+            if captured is None:
                 continue
 
-            response = responses.get(captured_request["url"], {})
-
-            endpoint_evidence = DiscoveryEvidence(
-                evidence_type=EvidenceType.OBSERVED,
-                source=captured_request["url"],
-                description=(
-                    f"Captured {key[0]} request "
-                    f"to {captured_request['url']}"
-                ),
-                confidence=1.0,
-            )
+            response = responses.get(captured.url)
 
             validated_endpoints.append(
                 APIEndpoint(
@@ -170,21 +194,33 @@ class ApplicationMapper:
                     method=key[0],
                     description=endpoint.description,
                     request_content_type=endpoint.request_content_type,
-                    response_content_type=response.get("content_type"),
-                    authentication_required=(
-                        endpoint.authentication_required
+                    response_content_type=(
+                        response.content_type if response else None
                     ),
-                    evidence=[endpoint_evidence],
+                    # Authentication cannot be established
+                    # merely from a captured request.
+                    authentication_required=None,
+                    evidence=[
+                        DiscoveryEvidence(
+                            evidence_type=EvidenceType.OBSERVED,
+                            source=captured.url,
+                            description=(
+                                f"Captured {key[0]} request "
+                                f"to {captured.url}"
+                            ),
+                            confidence=1.0,
+                        )
+                    ],
                 )
             )
 
-        # --------------------------------------------------
+        # ---------------------------------------------
         # 4. Validate WebSocket connections
-        # --------------------------------------------------
+        # ---------------------------------------------
 
         observed_websockets = {
-            item["url"]
-            for item in discovery_data.get("websockets", [])
+            websocket.url
+            for websocket in discovery.websocket_connections
         }
 
         validated_websockets = []
@@ -203,58 +239,113 @@ class ApplicationMapper:
                         DiscoveryEvidence(
                             evidence_type=EvidenceType.OBSERVED,
                             source=websocket.url,
-                            description=(
-                                "WebSocket connection observed "
-                                "during browser discovery."
-                            ),
+                            description="WebSocket observed by Playwright.",
                             confidence=1.0,
                         )
                     ],
                 )
             )
 
-        # --------------------------------------------------
-        # 5. Return the validated application map
-        # --------------------------------------------------
+        # ---------------------------------------------
+        # 5. Validate workflows
+        # ---------------------------------------------
 
-        return ApplicationMap(
-            application_name=application_map.application_name,
-            base_url=discovery_data["url"],
-            pages=[observed_page],
-            api_endpoints=validated_endpoints,
-            workflows=application_map.workflows,
-            websocket_connections=validated_websockets,
-            authentication=application_map.authentication,
-            discovery_summary=application_map.discovery_summary,
-        )
+        observed_endpoint_paths = {
+            endpoint.path
+            for endpoint in validated_endpoints
+        }
 
-    @staticmethod
-    def _extract_elements(discovery_data: dict) -> list[str]:
+        validated_workflows = []
 
-        elements = []
+        for workflow in application_map.workflows:
 
-        for button in discovery_data.get("buttons", []):
-            if button.get("text"):
-                elements.append(
-                    f"Button: {button['text']}"
+            valid_pages = [
+                page
+                for page in workflow.related_pages
+                if page in observed_page_urls
+            ]
+
+            valid_endpoints = [
+                endpoint
+                for endpoint in workflow.related_endpoints
+                if endpoint in observed_endpoint_paths
+            ]
+
+            valid_evidence = []
+
+            for evidence in workflow.evidence:
+
+                if evidence.evidence_type == EvidenceType.OBSERVED:
+                    # Preserve only evidence referencing an actual
+                    # page or captured network request.
+                    if (
+                        evidence.source.startswith("page:")
+                        and evidence.source[5:] in observed_page_urls
+                    ):
+                        valid_evidence.append(evidence)
+
+                    elif evidence.source in {
+                        request.url
+                        for request in discovery.network_requests
+                    }:
+                        valid_evidence.append(evidence)
+
+                elif evidence.evidence_type == EvidenceType.INFERRED:
+                    valid_evidence.append(evidence)
+
+            if not valid_evidence:
+                continue
+
+            validated_workflows.append(
+                Workflow(
+                    name=workflow.name,
+                    description=workflow.description,
+                    steps=workflow.steps,
+                    related_pages=valid_pages,
+                    related_endpoints=valid_endpoints,
+                    evidence=valid_evidence,
                 )
-
-        for form in discovery_data.get("forms", []):
-            elements.append(
-                f"Form: {form.get('method', 'GET')} "
-                f"{form.get('action', '')}"
             )
 
-        for heading in discovery_data.get("headings", []):
-            if heading.get("text"):
-                elements.append(
-                    f"{heading.get('tag')}: {heading['text']}"
+        # ---------------------------------------------
+        # 6. Authentication validation
+        # ---------------------------------------------
+
+        authentication = None
+
+        if application_map.authentication:
+
+            auth = application_map.authentication
+
+            valid_auth_evidence = [
+                evidence
+                for evidence in auth.evidence
+                if evidence.evidence_type == EvidenceType.OBSERVED
+                and (
+                    evidence.source in observed_page_urls
+                    or evidence.source.startswith("page:")
+                    and evidence.source[5:] in observed_page_urls
+                )
+            ]
+
+            if valid_auth_evidence:
+                authentication = auth.model_copy(
+                    update={
+                        "evidence": valid_auth_evidence
+                    }
                 )
 
-        for link in discovery_data.get("links", []):
-            if link.get("text"):
-                elements.append(
-                    f"Link: {link['text']} ({link['href']})"
-                )
+        # ---------------------------------------------
+        # 7. Final ApplicationMap
+        # ---------------------------------------------
 
-        return elements
+        return ApplicationMap(
+            application_name=application_name,
+            base_url=discovery.target_url,
+            pages=observed_pages,
+            api_endpoints=validated_endpoints,
+            workflows=validated_workflows,
+            websocket_connections=validated_websockets,
+            authentication=authentication,
+            discovery_summary=application_map.discovery_summary,
+        )

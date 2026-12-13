@@ -5,6 +5,26 @@ from langgraph.types import Command
 
 from app.agents.core.graph import build_kakarot_graph
 
+def successful_discovery_node(state):
+    return {
+        "discovery_result": {
+            "discovery_status": "completed",
+            "pages_visited": 1,
+        },
+        "discovery_status": "completed",
+        "application_map": {
+            "application_name": "IPL Auction Platform",
+            "pages": [],
+            "api_endpoints": [],
+            "workflows": [],
+        },
+        "current_stage": "discovery",
+        "stage_status": {
+            **state["stage_status"],
+            "discovery": "completed",
+        },
+    }
+
 
 def make_initial_state():
 
@@ -17,6 +37,8 @@ def make_initial_state():
             "target_url": "https://example.com",
         },
 
+        "discovery_result": None,
+        "discovery_status": "pending",
         "application_map": None,
 
         "scenarios": [],
@@ -42,7 +64,9 @@ def make_initial_state():
 def test_complete_graph_execution():
 
     graph = build_kakarot_graph(
-        checkpointer=InMemorySaver()
+        checkpointer=InMemorySaver(),
+         discovery_node_fn=successful_discovery_node,
+         execution_enabled=True,
     )
 
     config = {
@@ -69,7 +93,9 @@ def test_complete_graph_execution():
 def test_unapproved_campaign_stops_before_execution():
 
     graph = build_kakarot_graph(
-        checkpointer=InMemorySaver()
+        checkpointer=InMemorySaver(),
+         discovery_node_fn=successful_discovery_node,
+         execution_enabled=True,
     )
 
     config = {
@@ -97,7 +123,9 @@ def test_safety_gate_blocks_execution():
     state["safety_approved"] = False
 
     graph = build_kakarot_graph(
-        checkpointer=InMemorySaver()
+        checkpointer=InMemorySaver(),
+         discovery_node_fn=successful_discovery_node,
+         execution_enabled=True,
     )
 
     config = {
@@ -117,3 +145,40 @@ def test_safety_gate_blocks_execution():
     assert result["stage_status"]["safety"] == "blocked"
 
     assert "execution" not in result["stage_status"]
+    
+    
+def test_safe_mode_stops_after_approval():
+
+    graph = build_kakarot_graph(
+        checkpointer=InMemorySaver(),
+        discovery_node_fn=successful_discovery_node,
+        execution_enabled=False,
+    )
+
+    config = {
+        "configurable": {
+            "thread_id": "campaign-safe-mode-001"
+        }
+    }
+
+    graph.invoke(
+        make_initial_state(),
+        config=config,
+    )
+
+    result = graph.invoke(
+        Command(resume={"approved": True}),
+        config=config,
+    )
+
+    assert result["stage_status"]["approval"] == "approved"
+
+    assert result["current_stage"] == "approval"
+
+    assert "safety" not in result["stage_status"] or (
+        result["stage_status"]["safety"] == "pending"
+    )
+    
+    assert result["stage_status"].get("execution", "pending") == "pending"
+    assert result["stage_status"].get("validation", "pending") == "pending"
+    assert result["stage_status"].get("analysis", "pending") == "pending"

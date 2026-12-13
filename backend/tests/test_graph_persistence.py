@@ -5,6 +5,26 @@ from langgraph.types import Command
 
 from app.agents.core.graph import build_kakarot_graph
 
+def successful_discovery_node(state):
+    return {
+        "discovery_result": {
+            "discovery_status": "completed",
+            "pages_visited": 1,
+        },
+        "discovery_status": "completed",
+        "application_map": {
+            "application_name": "IPL Auction Platform",
+            "pages": [],
+            "api_endpoints": [],
+            "workflows": [],
+        },
+        "current_stage": "discovery",
+        "stage_status": {
+            **state["stage_status"],
+            "discovery": "completed",
+        },
+    }
+
 
 def make_initial_state():
 
@@ -16,7 +36,9 @@ def make_initial_state():
             "name": "IPL Auction",
             "target_url": "https://example.com",
         },
-
+        
+        "discovery_result": None,
+        "discovery_status": "pending",
         "application_map": None,
         "scenarios": [],
         "personas": [],
@@ -44,7 +66,9 @@ async def test_human_approval_and_resume(tmp_path):
 
     async with AsyncSqliteSaver.from_conn_string(db_path) as saver:
 
-        graph = build_kakarot_graph(checkpointer=saver)
+        graph = build_kakarot_graph(checkpointer=saver,
+                                    discovery_node_fn=successful_discovery_node,
+                                    execution_enabled=True,)
 
         config = {
             "configurable": {
@@ -82,7 +106,9 @@ async def test_rejected_campaign_does_not_execute(tmp_path):
 
     async with AsyncSqliteSaver.from_conn_string(db_path) as saver:
 
-        graph = build_kakarot_graph(checkpointer=saver)
+        graph = build_kakarot_graph(checkpointer=saver,
+                                    discovery_node_fn=successful_discovery_node,
+                                    execution_enabled=True,)
 
         config = {
             "configurable": {

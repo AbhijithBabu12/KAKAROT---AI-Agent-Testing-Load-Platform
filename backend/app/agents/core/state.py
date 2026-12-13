@@ -2,9 +2,6 @@ from typing import TypedDict, Any
 
 
 class KakarotState(TypedDict):
-    """
-    Shared state passed between Kakarot's LangGraph nodes.
-    """
 
     # Campaign information
     campaign_id: str
@@ -14,7 +11,9 @@ class KakarotState(TypedDict):
     target: dict[str, Any]
 
     # Discovery
+    discovery_result: dict[str, Any] | None
     application_map: dict[str, Any] | None
+    discovery_status: str
 
     # Planning
     scenarios: list[dict[str, Any]]
