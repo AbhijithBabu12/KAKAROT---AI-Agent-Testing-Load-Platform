@@ -1,0 +1,155 @@
+/* Hallmark | checked: 2026-12-14 | genre: modern-minimal (inferred)
+ * floor: 0 FAIL | fixed: 0 | structural: app screen
+ * built: the project | redesign: full | v2.0.0 */
+.magic-surface {
+  --ms-rgb: 163, 230, 53;
+  --ms-radius: 16px;
+  --ms-spot-size: 300px;
+  --ms-border-size: 220px;
+  --ms-x: -999px;
+  --ms-y: -999px;
+  --ms-hot: 0;
+  --ms-near: 0;
+  position: relative;
+  border-radius: var(--ms-radius);
+  isolation: isolate;
+}
+
+.magic-surface__light {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--ms-hot);
+  transition: opacity 260ms ease;
+  background: radial-gradient(
+    circle var(--ms-spot-size) at var(--ms-x) var(--ms-y),
+    rgba(var(--ms-rgb), 0.04) 0%,
+    rgba(var(--ms-rgb), 0.018) 38%,
+    rgba(var(--ms-rgb), 0.005) 64%,
+    rgba(var(--ms-rgb), 0) 78%
+  );
+}
+
+.magic-surface__border {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  box-sizing: border-box;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--ms-near);
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    circle var(--ms-border-size) at var(--ms-x) var(--ms-y),
+    rgba(var(--ms-rgb), 0.38) 0%,
+    rgba(var(--ms-rgb), 0.16) 26%,
+    rgba(var(--ms-rgb), 0.05) 52%,
+    rgba(var(--ms-rgb), 0.015) 74%,
+    rgba(var(--ms-rgb), 0) 90%
+  );
+  -webkit-mask:
+    linear-gradient(var(--color-mask) 0 0) content-box,
+    linear-gradient(var(--color-mask) 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(var(--color-mask) 0 0) content-box,
+    linear-gradient(var(--color-mask) 0 0);
+  mask-composite: exclude;
+}
+
+@property --ms-wave-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ms-wave-a {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.magic-surface__wave {
+  --ms-wave-r: 0px;
+  --ms-wave-a: 0.38;
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  box-sizing: border-box;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--ms-wx, 50%) var(--ms-wy, 50%),
+    rgba(var(--ms-rgb), 0) calc(var(--ms-wave-r) - 56px),
+    rgba(var(--ms-rgb), calc(var(--ms-wave-a) * 0.22)) calc(var(--ms-wave-r) - 20px),
+    rgba(var(--ms-rgb), calc(var(--ms-wave-a) * 0.65)) calc(var(--ms-wave-r) - 5px),
+    rgba(var(--ms-rgb), var(--ms-wave-a)) calc(var(--ms-wave-r) - 1.5px),
+    rgba(var(--ms-rgb), 0) var(--ms-wave-r)
+  );
+  -webkit-mask:
+    linear-gradient(var(--color-mask) 0 0) content-box,
+    linear-gradient(var(--color-mask) 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(var(--color-mask) 0 0) content-box,
+    linear-gradient(var(--color-mask) 0 0);
+  mask-composite: exclude;
+  animation: magic-surface-wave 950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes magic-surface-wave {
+  0% {
+    --ms-wave-r: 0px;
+    --ms-wave-a: 0.38;
+  }
+  100% {
+    --ms-wave-r: 520px;
+    --ms-wave-a: 0;
+  }
+}
+
+.magic-surface--static .magic-surface__light,
+.magic-surface--static .magic-surface__border {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-surface__wave {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Bento grid                                                          */
+/* ------------------------------------------------------------------ */
+
+.magic-bento {
+  width: 100%;
+}
+
+.magic-bento__cell {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.magic-bento__card {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.magic-bento__card[data-clickable] {
+  cursor: pointer;
+}

@@ -237,3 +237,33 @@ async def test_mapper_sends_structured_request(discovery_data):
     assert gateway.request is not None
 
     assert gateway.request.response_format == "json_object"
+
+
+@pytest.mark.asyncio
+async def test_mapper_detects_observed_login_form(discovery_data):
+    discovery_data["visited_pages"][0]["title"] = "Sign In"
+    discovery_data["visited_pages"][0]["forms"] = [
+        {
+            "action": "https://example.com/login",
+            "method": "post",
+            "fields": [
+                {"id": "email", "name": "email", "type": "email"},
+                {"id": "password", "name": "password", "type": "password"},
+            ],
+        }
+    ]
+    gateway = MockGateway(
+        ApplicationMap(
+            application_name="Example Auction",
+            base_url="https://example.com/",
+        )
+    )
+
+    result = await ApplicationMapper(gateway).map_application(
+        discovery_data,
+        application_name="Example Auction",
+    )
+
+    assert result.authentication is not None
+    assert str(result.authentication.login_url) == "https://example.com/"
+    assert any("selector=#password" in item for item in result.pages[0].elements)

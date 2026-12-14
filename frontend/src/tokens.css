@@ -1,0 +1,60 @@
+/* Hallmark | Kakarot brand tokens | redesign: full | v2.0.0 */
+:root {
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+  --space-4xl: 96px;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --color-paper: #0b0d0a;
+  --color-paper-2: #151813;
+  --color-paper-3: #20241d;
+  --color-ink: #f4f5f0;
+  --color-ink-2: #d1d5cb;
+  --color-muted: #a3aa9b;
+  --color-dim: #828a79;
+  --color-rule: #343a2f;
+  --color-accent: #b8ec58;
+  --color-accent-ink: #161b0c;
+  --color-focus: #c5f56b;
+  --color-error: #ff9f96;
+  --color-success: #b8ec58;
+  --color-warning: #f2c777;
+  --color-mask: #080908;
+  --border-line: #343a2f;
+  --border-line-strong: #59624f;
+  --font-display: "Inter", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --container: 1480px;
+  --gutter: 40px;
+  --radius-small: 4px;
+  --radius-panel: 8px;
+  --radius-pill: 999px;
+  color-scheme: dark;
+}
+
+@theme {
+  --color-canvas: var(--color-paper);
+  --color-surface: var(--color-paper-2);
+  --color-surface-raised: var(--color-paper-3);
+  --color-ink: var(--color-ink);
+  --color-muted: var(--color-muted);
+  --color-accent: var(--color-accent);
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-mono);
+}

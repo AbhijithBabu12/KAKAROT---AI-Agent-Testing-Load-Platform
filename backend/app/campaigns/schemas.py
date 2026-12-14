@@ -17,6 +17,7 @@ class CampaignResponse(BaseModel):
     target: dict[str, Any]
     status: str
     current_stage: str
+    retry_count: int = 0
     created_at: datetime | str
     updated_at: datetime | str
     error: str | None = None

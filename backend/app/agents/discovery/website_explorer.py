@@ -233,14 +233,30 @@ class WebsiteExplorer:
                     document.querySelectorAll("a[href]")
                 ).map(a => ({
                     text: a.innerText.trim(),
-                    href: a.href
+                    href: a.href,
+                    id: a.id,
+                    selector: a.id
+                        ? `#${CSS.escape(a.id)}`
+                        : a.getAttribute("data-testid")
+                            ? `[data-testid="${CSS.escape(a.getAttribute("data-testid"))}"]`
+                            : ""
                 }));
 
                 const buttons = Array.from(
                     document.querySelectorAll("button")
                 ).map(button => ({
                     text: button.innerText.trim(),
-                    type: button.type
+                    type: button.type,
+                    id: button.id,
+                    test_id: button.getAttribute("data-testid") || "",
+                    aria_label: button.getAttribute("aria-label") || "",
+                    selector: button.id
+                        ? `#${CSS.escape(button.id)}`
+                        : button.getAttribute("data-testid")
+                            ? `[data-testid="${CSS.escape(button.getAttribute("data-testid"))}"]`
+                            : button.type === "submit"
+                                ? 'button[type="submit"]'
+                                : ""
                 }));
 
                 const forms = Array.from(
@@ -255,7 +271,26 @@ class WebsiteExplorer:
                         )
                     ).map(field => ({
                         name: field.name,
-                        type: field.type
+                        type: field.type,
+                        id: field.id,
+                        test_id: field.getAttribute("data-testid") || "",
+                        placeholder: field.getAttribute("placeholder") || "",
+                        aria_label: field.getAttribute("aria-label") || "",
+                        label: field.labels
+                            ? Array.from(field.labels).map(label => label.innerText.trim()).join(" ")
+                            : "",
+                        required: field.required,
+                        selector: field.id
+                            ? `#${CSS.escape(field.id)}`
+                            : field.getAttribute("data-testid")
+                                ? `[data-testid="${CSS.escape(field.getAttribute("data-testid"))}"]`
+                                : field.name
+                                    ? `${field.tagName.toLowerCase()}[name="${CSS.escape(field.name)}"]`
+                                    : field.getAttribute("aria-label")
+                                        ? `${field.tagName.toLowerCase()}[aria-label="${CSS.escape(field.getAttribute("aria-label"))}"]`
+                                        : field.getAttribute("placeholder")
+                                            ? `${field.tagName.toLowerCase()}[placeholder="${CSS.escape(field.getAttribute("placeholder"))}"]`
+                                            : ""
                     }))
                 }));
 

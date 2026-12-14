@@ -1,0 +1,12 @@
+{
+  "scanned": "2026-12-14",
+  "findings": {
+    "fonts": "Inter interface face and IBM Plex Mono telemetry face, linked from index.html",
+    "palette": "Kakarot black, white and lime identity; existing logo at public/kakarot-logo.png",
+    "motion": "Framer Motion 12, custom animated surfaces and waves",
+    "spacing": "Tailwind CSS 4 utilities with a new shared 4px spacing scale",
+    "framework": "Vite 6, React 19 and TypeScript"
+  },
+  "preserve": ["Kakarot logo", "black and lime identity", "campaign workflows", "API wiring", "Framer Motion dependency"],
+  "introduce": ["dense campaign queue layout", "supporting setup and telemetry column", "tokenized contrast and surfaces", "reduced ambient effects"]
+}

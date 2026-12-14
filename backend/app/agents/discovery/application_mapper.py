@@ -1,10 +1,12 @@
 import json
+import re
 from urllib.parse import urlparse
 
 from app.schemas.llm import LLMRequest, LLMMessage
 
 from app.agents.schemas.application import (
     ApplicationMap,
+    AuthenticationInfo,
     PageInfo,
     APIEndpoint,
     Workflow,
@@ -98,8 +100,10 @@ class ApplicationMapper:
 
             for button in page.buttons:
                 if button.get("text"):
+                    selector = button.get("selector")
                     elements.append(
                         f"Button: {button['text']}"
+                        + (f" selector={selector}" if selector else "")
                     )
 
             for heading in page.headings:
@@ -114,12 +118,30 @@ class ApplicationMapper:
                     f"Form: {form.get('method')} "
                     f"{form.get('action')}"
                 )
+                for field in form.get("fields", []):
+                    selector = field.get("selector") or (
+                        f"#{field['id']}" if field.get("id")
+                        else f"[name='{field['name']}']" if field.get("name")
+                        else None
+                    )
+                    field_details = [
+                        f"type={field.get('type') or 'text'}",
+                        f"name={field.get('name') or ''}",
+                        f"label={field.get('label') or ''}",
+                        f"placeholder={field.get('placeholder') or ''}",
+                        f"aria_label={field.get('aria_label') or ''}",
+                    ]
+                    if selector:
+                        field_details.append(f"selector={selector}")
+                    elements.append("Form field: " + ", ".join(field_details))
 
             for link in page.links:
                 if link.get("text"):
+                    selector = link.get("selector")
                     elements.append(
                         f"Link: {link['text']} "
                         f"({link.get('href')})"
+                        + (f" selector={selector}" if selector else "")
                     )
 
             observed_pages.append(
@@ -312,6 +334,30 @@ class ApplicationMapper:
         # ---------------------------------------------
 
         authentication = None
+        observed_login_page = None
+        for page in discovery.visited_pages:
+            has_password_input = any(
+                str(field.get("type", "")).lower() == "password"
+                for form in page.forms
+                for field in form.get("fields", [])
+            )
+            page_signals = " ".join(
+                [
+                    str(page.url),
+                    page.title or "",
+                    *(str(button.get("text", "")) for button in page.buttons),
+                    *(str(heading.get("text", "")) for heading in page.headings),
+                ]
+            ).lower()
+            looks_like_login = bool(
+                re.search(r"\b(login|log in|sign in|signin|authentication|auth)\b", page_signals)
+            )
+            looks_like_signup = bool(
+                re.search(r"\b(sign up|signup|register|create account)\b", page_signals)
+            )
+            if has_password_input and looks_like_login and not looks_like_signup:
+                observed_login_page = page
+                break
 
         if application_map.authentication:
 
@@ -334,6 +380,23 @@ class ApplicationMapper:
                         "evidence": valid_auth_evidence
                     }
                 )
+
+        if authentication is None and observed_login_page is not None:
+            authentication = AuthenticationInfo(
+                authentication_type="form",
+                login_url=observed_login_page.url,
+                session_based=True,
+                evidence=[
+                    DiscoveryEvidence(
+                        evidence_type=EvidenceType.OBSERVED,
+                        source=f"page:{observed_login_page.url}",
+                        description=(
+                            "Observed a password field in a visited form."
+                        ),
+                        confidence=1.0,
+                    )
+                ],
+            )
 
         # ---------------------------------------------
         # 7. Final ApplicationMap

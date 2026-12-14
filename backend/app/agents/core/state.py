@@ -1,4 +1,4 @@
-from typing import TypedDict, Any
+from typing import Any, TypedDict
 
 
 class KakarotState(TypedDict):
@@ -18,6 +18,9 @@ class KakarotState(TypedDict):
     # Planning
     scenarios: list[dict[str, Any]]
     personas: list[dict[str, Any]]
+    workflow_dependencies: list[dict[str, Any]]
+    workload_model: dict[str, Any] | None
+    planning_result: dict[str, Any] | None
 
     # Approval
     approved: bool

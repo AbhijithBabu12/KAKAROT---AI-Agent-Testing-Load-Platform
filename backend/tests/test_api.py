@@ -42,13 +42,21 @@ async def test_health_and_request_id_header():
     app.state.llm_gateway = None
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        root_res = await client.get("/")
+        root_res = await client.get(
+            "/",
+            headers={"Origin": "http://localhost:5173"},
+        )
         assert root_res.status_code == 200
         assert root_res.headers["X-Request-ID"].startswith("req-")
+        assert root_res.headers.get("access-control-allow-origin") == "http://localhost:5173"
 
         health_res = await client.get("/api/v1/health")
         assert health_res.status_code == 200
         assert health_res.json()["status"] == "healthy"
+
+        compatibility_health_res = await client.get("/health")
+        assert compatibility_health_res.status_code == 200
+        assert compatibility_health_res.json()["status"] == "healthy"
 
 
 async def test_uninitialized_gateway_returns_503():

@@ -1,34 +1,39 @@
-from app.agents.core.state import KakarotState
-from app.agents.discovery.website_explorer import WebsiteExplorer
-from app.agents.discovery.application_mapper import ApplicationMapper
-from app.agents.schemas.target import Target
-from app.agents.schemas.discovery import DiscoveryStatus
+import logging
 
 from langgraph.types import interrupt
 
+from app.agents.core.state import KakarotState
+from app.agents.discovery.browser_manager import run_browser_coroutine
+from app.agents.discovery.application_mapper import ApplicationMapper
+from app.agents.discovery.website_explorer import WebsiteExplorer
+from app.agents.planning.engine import PlanningEngine
+from app.agents.safety import evaluate_campaign_safety
+from app.agents.schemas.discovery import DiscoveryStatus
+from app.agents.schemas.target import Target
+from app.analysis.reporter import ReportGenerator
+from app.analysis.validator import DeterministicValidator
+from app.execution.coordinator import ExecutionCoordinator
+
+logger = logging.getLogger(__name__)
+
 
 def create_discovery_node(gateway):
-    """
-    Creates a Discovery node using the shared LLM Gateway.
-    """
+    """Creates a Discovery node using the shared LLM Gateway."""
 
     async def discovery_node(state: KakarotState) -> dict:
-        print("Kakarot: Starting Discovery")
+        logger.info("Kakarot: Starting Discovery")
 
         try:
-            # 1. Validate target configuration
             target = Target.model_validate(state["target"])
 
-            # 2. Initialize website explorer
             explorer = WebsiteExplorer(
                 allowed_domains=target.allowed_domains,
                 max_pages=10,
                 max_depth=2,
             )
 
-            # 3. Collect browser and network evidence
-            discovery_result = await explorer.discover(
-                str(target.target_url)
+            discovery_result = await run_browser_coroutine(
+                lambda: explorer.discover(str(target.target_url))
             )
 
             discovery_status = discovery_result["discovery_status"]
@@ -46,7 +51,6 @@ def create_discovery_node(gateway):
                     },
                 }
 
-            # 4. Convert collected evidence into ApplicationMap
             mapper = ApplicationMapper(gateway)
 
             application_map = await mapper.map_application(
@@ -54,7 +58,6 @@ def create_discovery_node(gateway):
                 application_name=target.name,
             )
 
-            # 5. Save both raw evidence and interpreted map
             return {
                 "discovery_result": discovery_result,
                 "discovery_status": discovery_status,
@@ -72,7 +75,7 @@ def create_discovery_node(gateway):
             }
 
         except Exception as exc:
-            print(f"Kakarot Discovery Error: {exc}")
+            logger.exception("Kakarot Discovery Error: %s", exc)
 
             return {
                 "discovery_status": DiscoveryStatus.FAILED.value,
@@ -88,9 +91,229 @@ def create_discovery_node(gateway):
     return discovery_node
 
 
-def planning_node(state: KakarotState) -> dict:
-    print("Kakarot: Starting Planning")
+def create_planning_node(gateway):
+    """Creates a Scenario & Persona Planning node using the shared LLM Gateway."""
 
+    async def planning_node_async(state: KakarotState) -> dict:
+        logger.info("Kakarot: Starting Planning")
+
+        try:
+            application_map = state.get("application_map")
+            if not application_map:
+                return {
+                    "scenarios": [],
+                    "personas": [],
+                    "workflow_dependencies": [],
+                    "workload_model": None,
+                    "planning_result": None,
+                    "current_stage": "planning",
+                    "error": "Cannot plan scenarios without an ApplicationMap.",
+                    "stage_status": {
+                        **state["stage_status"],
+                        "planning": "failed",
+                    },
+                }
+
+            engine = PlanningEngine(gateway)
+            plan = await engine.plan(
+                application_map=application_map,
+                target=state["target"],
+            )
+
+            return {
+                "scenarios": [s.model_dump(mode="json") for s in plan.scenarios],
+                "personas": [p.model_dump(mode="json") for p in plan.personas],
+                "workflow_dependencies": [
+                    w.model_dump(mode="json")
+                    for w in plan.workflow_dependencies
+                ],
+                "workload_model": plan.workload_model.model_dump(mode="json"),
+                "planning_result": plan.model_dump(mode="json"),
+                "current_stage": "planning",
+                "error": None,
+                "stage_status": {
+                    **state["stage_status"],
+                    "planning": "completed",
+                },
+            }
+
+        except Exception as exc:
+            logger.exception("Kakarot Planning Error: %s", exc)
+            return {
+                "scenarios": [],
+                "personas": [],
+                "workflow_dependencies": [],
+                "workload_model": None,
+                "planning_result": None,
+                "current_stage": "planning",
+                "error": f"{type(exc).__name__}: {exc}",
+                "stage_status": {
+                    **state["stage_status"],
+                    "planning": "failed",
+                },
+            }
+
+    return planning_node_async
+
+
+def create_safety_node():
+    """Creates a deterministic pre-execution Safety Gate node."""
+
+    def safety_node_real(state: KakarotState) -> dict:
+        logger.info("Kakarot: Evaluating Safety Gate")
+
+        result = evaluate_campaign_safety(
+            target_data=state["target"],
+            scenarios_data=state.get("scenarios"),
+            workload_data=state.get("workload_model"),
+            application_map_data=state.get("application_map"),
+        )
+
+        return {
+            "safety_approved": result.approved,
+            "safety_result": result.model_dump(mode="json"),
+            "current_stage": "safety",
+            "error": "; ".join(result.violations) if not result.approved else None,
+            "stage_status": {
+                **state["stage_status"],
+                "safety": "approved" if result.approved else "blocked",
+            },
+        }
+
+    return safety_node_real
+
+
+def create_execution_node(coordinator: ExecutionCoordinator | None = None):
+    """Creates an Execution node backed by Playwright, HTTPX, and WebSocket workers."""
+
+    active_coordinator = coordinator or ExecutionCoordinator()
+
+    async def execution_node_async(state: KakarotState) -> dict:
+        logger.info("Kakarot: Starting Execution Engine")
+
+        try:
+            summary = await active_coordinator.execute(
+                target=state["target"],
+                scenarios=state.get("scenarios", []),
+                workload=state.get("workload_model"),
+                application_map=state.get("application_map"),
+                personas=state.get("personas", []),
+            )
+
+            return {
+                "execution_results": summary.model_dump(mode="json"),
+                "current_stage": "execution",
+                "error": None,
+                "stage_status": {
+                    **state["stage_status"],
+                    "execution": "completed",
+                },
+            }
+
+        except Exception as exc:
+            logger.exception("Kakarot Execution Error: %s", exc)
+            return {
+                "execution_results": None,
+                "current_stage": "execution",
+                "error": f"{type(exc).__name__}: {exc}",
+                "stage_status": {
+                    **state["stage_status"],
+                    "execution": "failed",
+                },
+            }
+
+    return execution_node_async
+
+
+def create_validation_node(validator: DeterministicValidator | None = None):
+    """Creates a deterministic Validation node evaluating execution telemetry."""
+
+    active_validator = validator or DeterministicValidator()
+
+    def validation_node_real(state: KakarotState) -> dict:
+        logger.info("Kakarot: Running Deterministic Validation")
+
+        execution_results = state.get("execution_results")
+        if not execution_results:
+            return {
+                "validation_results": None,
+                "current_stage": "validation",
+                "error": "Cannot validate without execution_results.",
+                "stage_status": {
+                    **state["stage_status"],
+                    "validation": "failed",
+                },
+            }
+
+        summary = active_validator.validate(
+            execution_summary=execution_results,
+            scenarios=state.get("scenarios", []),
+            application_map=state.get("application_map"),
+        )
+
+        return {
+            "validation_results": summary.model_dump(mode="json"),
+            "current_stage": "validation",
+            "error": None,
+            "stage_status": {
+                **state["stage_status"],
+                "validation": "completed",
+            },
+        }
+
+    return validation_node_real
+
+
+def create_analysis_node(gateway):
+    """Creates an Analysis & Report Generation node using the shared LLM Gateway."""
+
+    async def analysis_node_async(state: KakarotState) -> dict:
+        logger.info("Kakarot: Generating Final Campaign Report")
+
+        execution_results = state.get("execution_results")
+        validation_results = state.get("validation_results")
+        if not execution_results or not validation_results:
+            return {
+                "final_report": None,
+                "current_stage": "analysis",
+                "error": "Cannot generate report without execution and validation results.",
+                "stage_status": {
+                    **state["stage_status"],
+                    "analysis": "failed",
+                },
+            }
+
+        app_name = (
+            (state.get("application_map") or {}).get("application_name")
+            or (state.get("target") or {}).get("name")
+            or state["campaign_name"]
+        )
+
+        reporter = ReportGenerator(gateway)
+        report = await reporter.generate(
+            campaign_id=state["campaign_id"],
+            campaign_name=state["campaign_name"],
+            application_name=app_name,
+            target=state["target"],
+            execution_summary=execution_results,
+            validation_summary=validation_results,
+        )
+
+        return {
+            "final_report": report.model_dump(mode="json"),
+            "current_stage": "analysis",
+            "error": None,
+            "stage_status": {
+                **state["stage_status"],
+                "analysis": "completed",
+            },
+        }
+
+    return analysis_node_async
+
+
+def planning_node(state: KakarotState) -> dict:
+    """Lightweight fallback planning node used when no LLM gateway is supplied."""
     return {
         "current_stage": "planning",
         "stage_status": {
@@ -99,15 +322,17 @@ def planning_node(state: KakarotState) -> dict:
         },
     }
 
-def approval_node(state: KakarotState) -> dict:
 
+def approval_node(state: KakarotState) -> dict:
     approval = interrupt({
         "type": "campaign_approval_required",
         "campaign_id": state["campaign_id"],
         "campaign_name": state["campaign_name"],
         "scenarios": state["scenarios"],
         "personas": state["personas"],
-        "message": "Review and approve this testing campaign."
+        "workflow_dependencies": state.get("workflow_dependencies", []),
+        "workload_model": state.get("workload_model"),
+        "message": "Review and approve this testing campaign.",
     })
 
     is_approved = approval.get("approved", False)
@@ -117,16 +342,13 @@ def approval_node(state: KakarotState) -> dict:
         "current_stage": "approval",
         "stage_status": {
             **state["stage_status"],
-            "approval": (
-                "approved" if is_approved else "rejected"
-            ),
+            "approval": "approved" if is_approved else "rejected",
         },
     }
 
 
 def safety_node(state: KakarotState) -> dict:
-    print("Kakarot: Running Safety Gate")
-
+    """Fallback safety node used in isolated graph topology tests."""
     return {
         "current_stage": "safety",
         "safety_result": {
@@ -134,16 +356,13 @@ def safety_node(state: KakarotState) -> dict:
         },
         "stage_status": {
             **state["stage_status"],
-            "safety": (
-                "approved" if state["safety_approved"] else "blocked"
-            ),
+            "safety": "approved" if state["safety_approved"] else "blocked",
         },
     }
 
 
 def execution_node(state: KakarotState) -> dict:
-    print("Kakarot: Execution Engine Placeholder")
-
+    """Fallback execution node used in isolated graph topology tests."""
     return {
         "current_stage": "execution",
         "stage_status": {
@@ -154,8 +373,6 @@ def execution_node(state: KakarotState) -> dict:
 
 
 def validation_node(state: KakarotState) -> dict:
-    print("Kakarot: Validation Placeholder")
-
     return {
         "current_stage": "validation",
         "stage_status": {
@@ -166,8 +383,6 @@ def validation_node(state: KakarotState) -> dict:
 
 
 def analysis_node(state: KakarotState) -> dict:
-    print("Kakarot: Analysis Placeholder")
-
     return {
         "current_stage": "analysis",
         "stage_status": {
@@ -175,4 +390,3 @@ def analysis_node(state: KakarotState) -> dict:
             "analysis": "placeholder_completed",
         },
     }
-    

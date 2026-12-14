@@ -20,6 +20,9 @@ RULES:
 6. Workflows may be inferred from observed page elements,
    forms, buttons, headings, and network activity.
 
+6a. When describing form fields or buttons, preserve any supplied CSS selector
+    from the evidence exactly so the planning agent can issue bounded actions.
+
 7. Do not invent authentication mechanisms.
    If authentication cannot be established, return null.
 

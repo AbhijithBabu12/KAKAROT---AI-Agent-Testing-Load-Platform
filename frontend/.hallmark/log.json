@@ -1,0 +1,23 @@
+[
+  {
+    "at": "2026-12-14",
+    "mode": "redesign",
+    "depth": "full",
+    "scope": "app",
+    "shape": "campaign operations workspace",
+    "theme": "brand",
+    "axes": ["dark", "lime", "sans"],
+    "hero": "compact Kakarot masthead",
+    "nav": "kept wordmark masthead",
+    "footer": "single-line product note",
+    "imagery": "existing Kakarot logo",
+    "photos": [],
+    "entry": "campaign execution queue",
+    "fingerprint": "dense campaign list with supporting creation and gateway telemetry column",
+    "sections": ["overview", "campaign queue", "campaign setup", "gateway telemetry"],
+    "signature": "campaign execution queue",
+    "waived": [],
+    "prompt": "Redesign the Kakarot campaign operations console while preserving functionality",
+    "sweep": "Floor 0 FAIL; Reflex 0; WARN 0; 55/55 handlers retained; browser render unavailable because puppeteer-core is not installed"
+  }
+]

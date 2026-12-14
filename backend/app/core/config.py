@@ -27,21 +27,32 @@ class Settings(BaseSettings):
     DEFAULT_LLM_PROVIDER: str = "groq"
     DEFAULT_LLM_MODEL: str | None = None
     
-    LLM_FALLBACK_PROVIDERS: str = "openrouter,cloudflare,gemini"
+    LLM_FALLBACK_PROVIDERS: str = "gemini,openrouter,cloudflare"
 
     # LLM Retry Configuration
     LLM_MAX_RETRIES: int = 2
     LLM_RETRY_INITIAL_DELAY: float = 1.0
     LLM_RETRY_MAX_DELAY: float = 5.0
-    LLM_RETRY_JITTER: bool | float = True
+    LLM_RETRY_JITTER: bool | float = 0.2
 
     # LLM Circuit Breaker & HTTP Configuration
     LLM_CIRCUIT_FAILURE_THRESHOLD: int = 3
     LLM_CIRCUIT_COOLDOWN_SECONDS: int = 30
     LLM_REQUEST_TIMEOUT_SECONDS: float = 45.0
-    LLM_RETRY_JITTER: float = 0.2
     LLM_REQUEST_DEADLINE_SECONDS: float = 120.0
     LLM_PROVIDER_TIMEOUT_SECONDS: float = 45.0
+
+    # Campaign Execution & Recovery
+    CAMPAIGN_DISCOVERY_TIMEOUT_SECONDS: float = 300.0
+    CAMPAIGN_AUTO_RECOVER_ON_STARTUP: bool = False
+
+    # CORS
+    CORS_ORIGINS: str = (
+        "http://localhost:3000,"
+        "http://127.0.0.1:3000,"
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173"
+    )
     
     # Database
     DATABASE_PATH: str = "data/kakarot.db"

@@ -18,6 +18,9 @@ class Persona(BaseModel):
 
     role: str | None = None
 
+    # Must match a Target.credential_refs key to run with that test account.
+    credential_role: str | None = None
+
     authentication_required: bool = False
 
     target_virtual_users: int = Field(

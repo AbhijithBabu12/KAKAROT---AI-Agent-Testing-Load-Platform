@@ -1,0 +1,66 @@
+from dataclasses import dataclass
+import json
+import os
+
+from dotenv import dotenv_values, find_dotenv
+
+
+@dataclass(frozen=True)
+class ResolvedCredential:
+    """In-memory credential resolved from environment references (never persisted)."""
+
+    role: str
+    username: str | None = None
+    password: str | None = None
+    token: str | None = None
+
+
+class CredentialResolver:
+    """Resolves Target.credential_refs safely from environment variables."""
+
+    @staticmethod
+    def resolve(
+        credential_refs: dict[str, str],
+    ) -> dict[str, ResolvedCredential]:
+        resolved: dict[str, ResolvedCredential] = {}
+        env_file = find_dotenv(usecwd=True)
+        env_file_values = dotenv_values(env_file) if env_file else {}
+
+        for role, ref in credential_refs.items():
+            env_key = ref[4:].strip() if ref.startswith("env:") else ref.strip()
+            raw_value = (
+                os.environ.get(env_key) or env_file_values.get(env_key)
+                if env_key
+                else None
+            )
+            if not raw_value:
+                continue
+
+            raw_value = raw_value.strip()
+            if raw_value.startswith("{"):
+                try:
+                    data = json.loads(raw_value)
+                    resolved[role] = ResolvedCredential(
+                        role=role,
+                        username=data.get("username"),
+                        password=data.get("password"),
+                        token=data.get("token"),
+                    )
+                    continue
+                except json.JSONDecodeError:
+                    pass
+
+            if ":" in raw_value:
+                username, password = raw_value.split(":", 1)
+                resolved[role] = ResolvedCredential(
+                    role=role,
+                    username=username,
+                    password=password,
+                )
+            else:
+                resolved[role] = ResolvedCredential(
+                    role=role,
+                    token=raw_value,
+                )
+
+        return resolved

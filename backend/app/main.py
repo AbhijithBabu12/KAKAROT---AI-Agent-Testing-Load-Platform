@@ -1,16 +1,21 @@
 from contextlib import asynccontextmanager
-from pathlib import Path
 import logging
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from app.api.routes import health, llm, providers, campaigns
+from app.agents.core.graph import build_kakarot_graph
+from app.api.routes import campaigns, health, llm, providers
+from app.campaigns.database import CampaignDatabase
+from app.campaigns.repository import CampaignRepository
+from app.campaigns.service import CampaignService
+from app.campaigns.task_manager import CampaignTaskManager
 from app.core.config import settings
 from app.core.logging_config import setup_logging
 from app.core.middleware import RequestIDMiddleware
-
 from app.llm.gateway import LLMGateway
 from app.llm.providers.cloudflare import CloudflareProvider
 from app.llm.providers.gemini import GeminiProvider
@@ -18,27 +23,19 @@ from app.llm.providers.groq import GroqProvider
 from app.llm.providers.openrouter import OpenRouterProvider
 from app.llm.retry import RetryManager
 
-from app.campaigns.database import CampaignDatabase
-from app.campaigns.repository import CampaignRepository
-from app.agents.core.graph import build_kakarot_graph
-
-
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-
     http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(settings.LLM_REQUEST_TIMEOUT_SECONDS)
     )
 
     try:
-
         # -----------------------------------------
         # 1. Initialize LLM Providers
         # -----------------------------------------
-
         llm_providers = {}
 
         if settings.GROQ_API_KEY:
@@ -76,7 +73,6 @@ async def lifespan(app: FastAPI):
         # -----------------------------------------
         # 2. Initialize LLM Gateway
         # -----------------------------------------
-
         fallback_providers = [
             name.strip()
             for name in settings.LLM_FALLBACK_PROVIDERS.split(",")
@@ -107,18 +103,13 @@ async def lifespan(app: FastAPI):
         # -----------------------------------------
         # 3. Initialize Campaign Database
         # -----------------------------------------
-
         database_path = Path(settings.DATABASE_PATH)
-
-        campaign_database = CampaignDatabase(
-            str(database_path)
-        )
-
+        campaign_database = CampaignDatabase(str(database_path))
         await campaign_database.initialize()
 
-        app.state.campaign_repository = CampaignRepository(
-            str(database_path)
-        )
+        app.state.campaign_repository = CampaignRepository(str(database_path))
+        app.state.campaign_task_manager = CampaignTaskManager()
+        app.state.campaign_locks = {}
 
         logger.info(
             "Campaign database initialized: %s",
@@ -128,19 +119,29 @@ async def lifespan(app: FastAPI):
         # -----------------------------------------
         # 4. Initialize LangGraph Checkpointer
         # -----------------------------------------
-
         async with AsyncSqliteSaver.from_conn_string(
             str(database_path)
         ) as checkpointer:
-
             # -----------------------------------------
-            # 5. Build Campaign Graph
+            # 5. Build Campaign Graph & Recover Stale Runs
             # -----------------------------------------
-
+            app.state.campaign_execution_enabled = True
             app.state.campaign_graph = build_kakarot_graph(
                 checkpointer=checkpointer,
                 llm_gateway=app.state.llm_gateway,
-                execution_enabled=False,
+                execution_enabled=True,
+            )
+
+            startup_service = CampaignService(
+                repository=app.state.campaign_repository,
+                graph=app.state.campaign_graph,
+                task_manager=app.state.campaign_task_manager,
+                discovery_timeout_seconds=settings.CAMPAIGN_DISCOVERY_TIMEOUT_SECONDS,
+                campaign_locks=app.state.campaign_locks,
+                execution_enabled=True,
+            )
+            await startup_service.recover_interrupted_campaigns(
+                auto_resume=settings.CAMPAIGN_AUTO_RECOVER_ON_STARTUP
             )
 
             logger.info("LangGraph checkpointer initialized")
@@ -150,6 +151,8 @@ async def lifespan(app: FastAPI):
             yield
 
     finally:
+        if hasattr(app.state, "campaign_task_manager"):
+            await app.state.campaign_task_manager.shutdown()
 
         await http_client.aclose()
 
@@ -173,8 +176,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(RequestIDMiddleware)
+cors_origins = [
+    origin.strip()
+    for origin in settings.CORS_ORIGINS.split(",")
+    if origin.strip()
+]
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.add_middleware(RequestIDMiddleware)
 
 # -----------------------------------------
 # API Routers
@@ -211,9 +226,14 @@ app.include_router(
 
 @app.get("/")
 async def root():
-
     return {
         "message": "Welcome to Kakarot",
         "description": "AI Agent Testing & Load Platform",
         "version": "0.1.0",
     }
+
+
+@app.get("/health", include_in_schema=False)
+async def root_health_check():
+    """Compatibility health probe; the versioned API route remains canonical."""
+    return await health.health_check()
