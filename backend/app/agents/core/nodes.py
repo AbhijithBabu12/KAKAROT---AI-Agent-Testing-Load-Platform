@@ -102,6 +102,38 @@ def create_discovery_node(gateway):
                     },
                 }
 
+            # Exclude third-party background requests/WebSockets (e.g. analytics,
+            # external BaaS sockets) outside Target.allowed_domains so they do not
+            # trip the Safety Gate or pollute the ApplicationMap.
+            raw_reqs = discovery_result.get("network_requests") or []
+            in_scope_reqs = [
+                req
+                for req in raw_reqs
+                if is_url_in_allowed_domains(
+                    str(req.get("url") or ""),
+                    target.allowed_domains,
+                    allow_ws=False,
+                )
+            ]
+            raw_ws = discovery_result.get("websocket_connections") or []
+            in_scope_ws = [
+                ws
+                for ws in raw_ws
+                if is_url_in_allowed_domains(
+                    str(ws.get("url") or ""),
+                    target.allowed_domains,
+                    allow_ws=True,
+                )
+            ]
+            if len(raw_ws) != len(in_scope_ws) or len(raw_reqs) != len(in_scope_reqs):
+                logger.info(
+                    "Filtered out-of-scope discovery traffic | skipped_requests=%d | skipped_ws=%d",
+                    len(raw_reqs) - len(in_scope_reqs),
+                    len(raw_ws) - len(in_scope_ws),
+                )
+            discovery_result["network_requests"] = in_scope_reqs
+            discovery_result["websocket_connections"] = in_scope_ws
+
             mapper = ApplicationMapper(gateway)
 
             application_map = await mapper.map_application(

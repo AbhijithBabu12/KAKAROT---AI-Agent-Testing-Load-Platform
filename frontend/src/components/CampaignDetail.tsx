@@ -177,7 +177,7 @@ export function CampaignDetail({
   const isRetryable = RETRYABLE_STATUSES.has(campaign.status);
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 max-w-full space-y-5 overflow-hidden">
       {/* Stage progress ribbon */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
         {STAGES.map((stage) => {
@@ -201,9 +201,9 @@ export function CampaignDetail({
                   isCurrent
                     ? "border-[var(--color-accent)]/60 bg-[var(--color-accent)]/15 text-[var(--color-accent)]"
                     : isDone
-                      ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent)]"
+                      ? "border-[var(--color-success)]/40 bg-[var(--color-success)]/10 text-[var(--color-success)]"
                       : isFailed
-                        ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent)]"
+                        ? "border-[var(--color-error)]/45 bg-[var(--color-error)]/10 text-[var(--color-error)]"
                         : "border-[var(--color-rule)] bg-[var(--color-paper-2)] text-[var(--color-dim)]"
                 }`}
               >
@@ -222,7 +222,7 @@ export function CampaignDetail({
       {/* Action bar */}
       <MagicSurface radius={12} spotlightRadius={220}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-3)] p-3.5">
-        <div className="space-y-0.5 text-xs">
+        <div className="min-w-0 flex-1 space-y-0.5 text-xs [overflow-wrap:anywhere]">
           <div className="font-medium text-[var(--color-ink-2)]">
             Objective:{" "}
             <span className="font-normal text-[var(--color-muted)]">
@@ -334,13 +334,13 @@ export function CampaignDetail({
       </MagicSurface>
 
       {campaign.error && (
-        <div className="dashboard-alert dashboard-alert--error rounded-xl border px-4 py-3 text-xs">
+        <div className="dashboard-alert dashboard-alert--error rounded-xl border px-4 py-3 text-xs [overflow-wrap:anywhere]">
           Error: {campaign.error}
         </div>
       )}
 
       {actionError && (
-        <div className="dashboard-alert dashboard-alert--error rounded-xl border px-4 py-2.5 text-xs">
+        <div className="dashboard-alert dashboard-alert--error rounded-xl border px-4 py-2.5 text-xs [overflow-wrap:anywhere]">
           {actionError}
         </div>
       )}
@@ -391,10 +391,10 @@ export function CampaignDetail({
                   {plan.application_map.discovery_summary}
                 </div>
               )}
-              <div className="grid gap-4 md:grid-cols-3">
-              <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
+              <div className="grid min-w-0 gap-4 md:grid-cols-3">
+              <div className="min-w-0 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
                 <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-ink-2)]">
-                  <Globe className="h-4 w-4 text-[var(--color-accent)]" />
+                  <Globe className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
                   Discovered Pages ({plan.application_map.pages.length})
                 </div>
                 <ul className="mt-2.5 space-y-1.5 text-xs text-[var(--color-muted)]">
@@ -413,14 +413,14 @@ export function CampaignDetail({
                 </ul>
               </div>
 
-              <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
+              <div className="min-w-0 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
                 <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-ink-2)]">
-                  <Activity className="h-4 w-4 text-[var(--color-accent)]" />
-                  API & WebSockets ({plan.application_map.api_endpoints.length + plan.application_map.websocket_connections.length})
+                  <Activity className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
+                  API &amp; WebSockets ({plan.application_map.api_endpoints.length + plan.application_map.websocket_connections.length})
                 </div>
                 <ul className="mt-2.5 space-y-1.5 text-xs text-[var(--color-muted)]">
                   {plan.application_map.api_endpoints.map((ep, idx) => (
-                    <li key={`${ep.method}-${ep.path}-${idx}`} className="truncate">
+                    <li key={`${ep.method}-${ep.path}-${idx}`} className="truncate" title={`${ep.method} ${ep.path}`}>
                       <span className="text-[var(--color-accent)]">{ep.method}</span> {ep.path}
                     </li>
                   ))}
@@ -428,6 +428,7 @@ export function CampaignDetail({
                     <li
                       key={`${ws.url}-${idx}`}
                       className="truncate text-[var(--color-ink-2)]"
+                      title={ws.url}
                     >
                       WS {ws.url}
                     </li>
@@ -435,7 +436,7 @@ export function CampaignDetail({
                 </ul>
               </div>
 
-              <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
+              <div className="min-w-0 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
                 <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-ink-2)]">
                   <Users className="h-4 w-4 text-[var(--color-accent)]" />
                   Workload & Personas ({plan.personas.length})

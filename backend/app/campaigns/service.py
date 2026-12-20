@@ -737,6 +737,11 @@ class CampaignService:
                     return None
 
                 try:
+                    if hasattr(self.task_manager, "wait_for_task"):
+                        await asyncio.wait_for(
+                            self.task_manager.wait_for_task(campaign_id),
+                            timeout=2.0,
+                        )
                     await self.task_manager.submit(
                         campaign_id,
                         lambda: self._run_execution(

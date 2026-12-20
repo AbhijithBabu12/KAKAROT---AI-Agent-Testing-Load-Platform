@@ -27,9 +27,9 @@ export function ExpandableCard({
   const headerId = useId();
 
   return (
-    <MagicSurface radius={16} spotlightRadius={240}>
+    <MagicSurface radius={16} spotlightRadius={240} className="min-w-0 max-w-full">
       <div
-        className={`rounded-2xl border transition-colors duration-200 ${
+        className={`min-w-0 max-w-full overflow-hidden rounded-2xl border transition-colors duration-200 ${
           expanded || accentBorder
             ? "border-[var(--color-accent)]/40 bg-[var(--color-paper-3)] shadow-none"
             : "border-[var(--color-rule)] bg-[var(--color-paper-2)] hover:border-[var(--border-line-strong)] hover:bg-[var(--color-paper-3)]"

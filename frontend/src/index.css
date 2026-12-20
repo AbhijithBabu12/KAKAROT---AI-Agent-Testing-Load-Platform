@@ -61,7 +61,7 @@ textarea,
 .dashboard-header img { height: 38px; }
 .dashboard-header p { color: var(--color-ink-2); font-size: 13px; }
 
-.dashboard-main { display: grid; gap: var(--space-lg); }
+.dashboard-main { display: grid; gap: var(--space-lg); min-width: 0; }
 
 .dashboard-overview {
   padding: 0 0 var(--space-md);
@@ -106,10 +106,15 @@ textarea,
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: var(--space-lg);
+  min-width: 0;
 }
 
-.campaign-list { min-width: 0; }
-.campaign-list-items { display: grid; gap: var(--space-sm); }
+.campaign-list { min-width: 0; max-width: 100%; }
+.campaign-list-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); min-width: 0; }
+.campaign-list-items > *,
+.dashboard-sidebar > *,
+.magic-surface { min-width: 0; max-width: 100%; }
+.dashboard-alert { overflow-wrap: anywhere; word-break: break-word; min-width: 0; max-width: 100%; }
 .campaign-list h2 { color: var(--color-ink); font-size: 18px; font-weight: 600; letter-spacing: -0.02em; text-transform: none; }
 .campaign-list h2 > span:first-child { display: none; }
 .campaign-list > div:first-child p { max-width: 58ch; color: var(--color-muted); font-size: 13px; line-height: 1.45; }

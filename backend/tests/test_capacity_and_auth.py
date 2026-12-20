@@ -286,3 +286,67 @@ async def test_browser_worker_auto_handles_select_and_extracts_storage_token():
 
     token = await worker._extract_storage_token(page)
     assert token == "jwt-token-abc"
+
+
+@pytest.mark.asyncio
+async def test_discovery_node_filters_third_party_websockets_and_requests(monkeypatch):
+    from app.agents.core import nodes as core_nodes
+
+    captured_discovery: dict = {}
+
+    async def fake_discover(self, target_url: str, login_credential=None):
+        return {
+            "target_url": target_url,
+            "discovery_status": "completed",
+            "pages_visited": 1,
+            "pages": [{"url": target_url, "title": "Auction", "headings": [], "forms": [], "buttons": [], "links": []}],
+            "network_requests": [
+                {"url": "https://auction.example.com/api/players", "method": "GET", "resource_type": "fetch"},
+                {"url": "https://xyz.supabase.co/rest/v1/players", "method": "GET", "resource_type": "fetch"},
+            ],
+            "network_responses": [],
+            "websocket_connections": [
+                {"url": "wss://auction.example.com/ws/live"},
+                {"url": "wss://xyz.supabase.co/realtime/v1/websocket?apikey=jwt-token"},
+            ],
+            "errors": [],
+        }
+
+    class FakeMapper:
+        def __init__(self, _gateway):
+            pass
+
+        async def map_application(self, discovery_data: dict, application_name: str):
+            captured_discovery.update(discovery_data)
+            from app.agents.schemas.application import ApplicationMap
+            return ApplicationMap(
+                application_name=application_name,
+                base_url="https://auction.example.com/",
+                pages=[],
+                api_endpoints=[],
+                websocket_connections=[],
+                auth_mechanisms=[],
+            )
+
+    monkeypatch.setattr(core_nodes.WebsiteExplorer, "discover", fake_discover)
+    monkeypatch.setattr(core_nodes, "ApplicationMapper", FakeMapper)
+
+    node = core_nodes.create_discovery_node(gateway=None)
+    state = {
+        "target": {
+            "name": "Auction",
+            "target_url": "https://auction.example.com/",
+            "objective": "Test auction workflows",
+            "allowed_domains": ["auction.example.com"],
+        },
+        "stage_status": {},
+    }
+    await node(state)
+
+    assert [r["url"] for r in captured_discovery["network_requests"]] == [
+        "https://auction.example.com/api/players"
+    ]
+    assert [w["url"] for w in captured_discovery["websocket_connections"]] == [
+        "wss://auction.example.com/ws/live"
+    ]
+
