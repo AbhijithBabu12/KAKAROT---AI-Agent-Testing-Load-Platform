@@ -39,7 +39,7 @@ def test_invalid_virtual_users():
             name="Test Application",
             target_url="https://example.com",
             objective="Test application functionality",
-            max_virtual_users=200,
+            max_virtual_users=501,
         )
 
 

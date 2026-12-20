@@ -8,7 +8,7 @@
 
 Kakarot combines LLM-driven application understanding and test planning with deterministic browser, HTTP, and WebSocket execution engines. Developers provide an authorized target URL, testing objective, credential references, and safety limits, and Kakarot explores the application, proposes grounded scenarios and user personas for human approval, executes controlled traffic, validates behavior, and produces a root-cause report.
 
-> **Project status:** Active development. The backend campaign pipeline—LLM Gateway, Playwright + network discovery, grounded scenario & persona planning, human approval gate, deterministic safety checks, browser/HTTP/WebSocket execution, validation, AI report generation, and SQLite checkpoint recovery—is implemented and covered by **120 automated backend tests**. The React dashboard is implemented with campaign management and observability views. No cloud deployment configuration is checked in yet; the deployment section below describes a first hosted setup. Staging validation and distributed multi-worker scale-out remain future work.
+> **Project status:** Active development. The backend campaign pipeline—LLM Gateway, Playwright + network + Postman discovery, grounded scenario & persona planning, human approval gate, deterministic safety checks, multi-engine execution with step-ramp capacity probing, validation, AI report generation, and SQLite checkpoint recovery—is implemented and covered by **127 automated backend tests**. The React dashboard is implemented with campaign management, concurrent-capacity reporting, PDF/JSON report exports, and observability views. No cloud deployment configuration is checked in yet; the deployment section below describes a first hosted setup. Staging validation and distributed multi-worker scale-out remain future work.
 
 ## Why Kakarot?
 
@@ -28,7 +28,8 @@ Traditional load tools generate traffic and measure latency, but do not understa
 - Provider health, per-provider metrics, and logical request observability endpoints.
 
 ### 2. Autonomous Discovery & Application Mapping
-- Playwright-based `WebsiteExplorer` (`app/agents/discovery/`) constrained strictly to `Target.allowed_domains`.
+- Playwright-based `WebsiteExplorer` (`app/agents/discovery/`) constrained strictly to `Target.allowed_domains`, with optional authenticated sign-in during discovery (`login_credential`) and extraction of standalone SPA inputs and `<select>` option lists outside `<form>` tags.
+- Optional **Postman Collection (v2.0/v2.1)** import (`postman_parser.py`) to seed API discovery alongside browser `NetworkObserver` captures.
 - Extracts interactive DOM elements (pages, forms, buttons, headings, links) and captures XHR/fetch HTTP requests, responses, and WebSocket connections (`NetworkObserver`).
 - `ApplicationMapper` converts captured evidence into a structured `ApplicationMap` and deterministically rejects any LLM-invented endpoints, pages, or WebSockets.
 
@@ -45,12 +46,12 @@ Traditional load tools generate traffic and measure latency, but do not understa
 
 ### 5. Safety Gate & Multi-Engine Execution
 - Deterministic `evaluate_campaign_safety(...)` verifying `allowed_domains`, production opt-in (`allow_production`), `WorkloadModel` bounds, and scenario/WebSocket target URLs before execution.
-- `CredentialResolver` resolving `credential_refs` from process environment or `backend/.env` in memory only (never stored in SQLite).
+- `CredentialResolver` resolving direct test-account secrets stored in SQLite `campaign_secrets` (never stored in LangGraph checkpoints or returned by API responses) as well as `env:` references in memory only.
 - `ExecutionCoordinator` (`app/execution/`) combining:
-  - `BrowserExecutionWorker` (Playwright login and planned UI actions, isolated browser context per authenticated persona, and per-persona cookie extraction)
-  - `HttpLoadWorker` (concurrent `httpx` persona workers with per-persona bearer tokens/cookies, RPS pacing, and positive vs negative status checks)
+  - `BrowserExecutionWorker` (Playwright login with modal/drawer sign-in fallback, `<select>` auto-handling, `localStorage`/`sessionStorage` token extraction, isolated browser context per authenticated persona, and per-persona cookie extraction)
+  - `HttpLoadWorker` (concurrent `httpx` persona workers supporting `step_ramp` concurrency probing up to `500` VUs and `steady` load, per-persona bearer tokens/cookies, RPS pacing, and positive vs negative status checks)
   - `WebSocketWorker` (`websockets` connectivity and message latency checks)
-- Aggregates `p50`/`p95`/`p99` latency, RPS, status code counts, and per-endpoint metrics into `ExecutionSummary`.
+- Aggregates `p50`/`p95`/`p99` latency, RPS, clean status/UI counts (`ui_ok` vs HTTP status codes), per-endpoint metrics, and `CapacityProfile` (safe concurrent users and breaking point) into `ExecutionSummary`.
 
 ### 6. Deterministic Validation & AI Reporting
 - `DeterministicValidator` (`app/analysis/validator.py`) checks execution coverage, HTTP `5xx` errors, overall error rate, functional vs negative/edge-case scenarios, per-endpoint `p95` latency SLOs, and WebSocket stability.
@@ -96,9 +97,9 @@ The Vite + React + TypeScript dashboard in `frontend/` connects to the campaign 
 - Ambient React Bits `PatternWaves` silk canvas behind the workspace, tuned to the Kakarot palette with cursor interaction and an edge fade.
 - React Bits-inspired Magic Bento surfaces: KPI tiles, expandable panels, and telemetry boxes track the pointer with a lime edge glow, a cursor spotlight, and a click wave.
 - Campaign overview KPIs that double as filters, plus campaign search (⌘/Ctrl+K), status filters, and last-sync telemetry.
-- Campaign creation with target scope, environment, OpenAPI/credential references, inline validation, and bounded workload limits.
+- Progressive 3-step campaign launcher (`Target URL` with example placeholder, Load Goal presets with `step_ramp` probing, plain-English test-account sign-in or `env:` refs, and optional Postman Collection `.json` upload).
 - Expandable campaign cards with discovery, approval/rejection, retry, cancellation, and confirmed deletion controls (active runs must be cancelled first).
-- Application map, proposed scenarios/personas/workflow dependencies, rejected hallucination evidence, safety and load telemetry, status-code breakdowns, validation checks, and the generated report.
+- Application map, proposed scenarios/personas/workflow dependencies, rejected hallucination evidence, concurrent user capacity ladder (`recommended_max_concurrent_users` and breaking point), status-code breakdowns, validation checks, and user-friendly AI reports with **PDF** and **JSON** export.
 - LLM provider health, circuit-breaker states, request metrics, and per-provider latency/fallback telemetry.
 - Pulse confirmation for consequential actions, in-place card expansion, blurred crossfade icons, and pull-to-refresh past the top edge.
 

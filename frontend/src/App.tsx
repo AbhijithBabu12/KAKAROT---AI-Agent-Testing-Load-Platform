@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock3,
   Gauge,
+  KeyRound,
   Layers,
   RefreshCw,
   Search,
@@ -20,7 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { kakarotApi } from "./api/client";
+import { ApiError, kakarotApi, setStoredApiKey } from "./api/client";
 import { CampaignDetail } from "./components/CampaignDetail";
 import { CreateCampaignForm } from "./components/CreateCampaignForm";
 import { GatewayObservabilityPanel } from "./components/GatewayObservabilityPanel";
@@ -34,6 +35,7 @@ import type {
   CampaignRecord,
   LLMObservabilityResponse,
   TargetConfig,
+  TestAccountInput,
 } from "./types/kakarot";
 
 const ACTIVE_STATUSES = new Set(["discovering", "approving", "executing"]);
@@ -119,6 +121,8 @@ export function App() {
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [filter, setFilter] = useState<CampaignFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
@@ -134,10 +138,12 @@ export function App() {
       setCampaigns(list);
       setObservability(obs);
       setErrorBanner(null);
+      setAuthRequired(false);
       setLastSyncedAt(new Date());
       setRefreshTick((t) => t + 1);
       setExpandedCampaignId((current) => current ?? list[0]?.id ?? null);
     } catch (err) {
+      setAuthRequired(err instanceof ApiError && err.status === 401);
       setErrorBanner(
         err instanceof Error
           ? err.message
@@ -206,6 +212,7 @@ export function App() {
   const handleCreateCampaign = async (payload: {
     name: string;
     target: TargetConfig;
+    test_accounts?: TestAccountInput[];
   }) => {
     const created = await kakarotApi.createCampaign(payload);
     setFilter("all");
@@ -330,24 +337,57 @@ export function App() {
               className="dashboard-alert dashboard-alert--error mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs"
             >
               <div className="flex items-center gap-3">
-                <ServerCrash className="h-4 w-4 shrink-0" />
+                {authRequired ? (
+                  <KeyRound className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ServerCrash className="h-4 w-4 shrink-0" />
+                )}
                 <span>
-                  {errorBanner} — Start the FastAPI server (`uvicorn
-                  app.main:app --reload`) and pull down past the top edge or
-                  click Refresh.
+                  {authRequired
+                    ? `${errorBanner} Enter your Kakarot backend API key (APP_API_KEY) to unlock this workspace.`
+                    : `${errorBanner} — Start the FastAPI server (uvicorn app.main:app --reload) and click Refresh.`}
                 </span>
               </div>
-              <PulseConfirmButton
-                label="Retry"
-                icon={<RefreshCw className="h-3.5 w-3.5" />}
-                variant="danger"
-                onConfirm={loadDashboard}
-                className="px-3 py-1.5 text-xs"
-              />
+
+              {authRequired ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setStoredApiKey(apiKeyDraft);
+                    setApiKeyDraft("");
+                    void loadDashboard();
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="password"
+                    value={apiKeyDraft}
+                    onChange={(event) => setApiKeyDraft(event.target.value)}
+                    placeholder="Paste APP_API_KEY..."
+                    className="rounded-lg border border-[var(--color-rule)] bg-[var(--color-paper)] px-3 py-1.5 text-xs text-[var(--color-ink)] outline-none focus:border-[var(--color-accent)]"
+                  />
+                  <PulseConfirmButton
+                    type="submit"
+                    label="Unlock"
+                    icon={<KeyRound className="h-3.5 w-3.5" />}
+                    variant="primary"
+                    onConfirm={() => {}}
+                    className="px-3 py-1.5 text-xs"
+                  />
+                </form>
+              ) : (
+                <PulseConfirmButton
+                  label="Retry"
+                  icon={<RefreshCw className="h-3.5 w-3.5" />}
+                  variant="danger"
+                  onConfirm={loadDashboard}
+                  className="px-3 py-1.5 text-xs"
+                />
+              )}
             </motion.div>
           )}
 
-          <main className="dashboard-main space-y-5">
+          <main className="dashboard-main">
             {/* KPI overview */}
             <section className="dashboard-overview" aria-label="Campaign overview">
               <MagicBento
@@ -403,6 +443,10 @@ export function App() {
             </section>
 
             <div className="workspace-grid">
+            <div className="dashboard-sidebar">
+              <CreateCampaignForm onCreate={handleCreateCampaign} />
+            </div>
+
             {/* Campaign List (click any card to expand that exact element in place) */}
             <section className="campaign-list space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-3">
@@ -412,8 +456,7 @@ export function App() {
                     Testing Campaigns
                   </h2>
                   <p className="mt-1 text-xs text-[var(--color-dim)]">
-                    Click a campaign to expand it in place. Pull past the top
-                    edge or use the wheel to refresh.
+                    Click a campaign to expand its plan, load telemetry, and report.
                     {lastSyncedAt && (
                       <span className="ml-1.5 text-[var(--color-muted)]">
                         Last sync {lastSyncedAt.toLocaleTimeString()}
@@ -525,8 +568,8 @@ export function App() {
                     return (
                       <motion.div
                         key={campaign.id}
-                        initial={isNewCampaign ? { opacity: 0, transform: "translateY(8px)" } : false}
-                        animate={{ opacity: 1, transform: "translateY(0px)" }}
+                        initial={isNewCampaign ? { opacity: 0, y: 8 } : false}
+                        animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
                         onAnimationComplete={() => {
                           if (isNewCampaign) {
@@ -596,8 +639,7 @@ export function App() {
                 </div>
               )}
             </section>
-            <aside className="dashboard-sidebar" aria-label="Campaign setup and gateway telemetry">
-              <CreateCampaignForm onCreate={handleCreateCampaign} />
+            <aside className="dashboard-sidebar" aria-label="Gateway telemetry">
               <GatewayObservabilityPanel observability={observability} />
             </aside>
             </div>

@@ -9,13 +9,12 @@ interface RubberBandRefreshProps {
   children: ReactNode;
 }
 
-const MAX_PULL = 112;
-const TRIGGER_THRESHOLD = 62;
+const MAX_PULL = 96;
+const TRIGGER_THRESHOLD = 58;
 
 /**
- * Wraps the main workspace with an edge rubber-band overscroll gesture:
- * dragging down or wheel-scrolling past the top edge stretches the container
- * with spring resistance and triggers a refresh on release.
+ * Wraps the main workspace with touch pull-to-refresh at the top edge
+ * without interfering with desktop mouse drags or normal wheel scrolling.
  */
 export function RubberBandRefresh({
   onRefresh,
@@ -26,37 +25,36 @@ export function RubberBandRefresh({
   const [armed, setArmed] = useState(false);
 
   const dragStartY = useRef<number | null>(null);
-  const wheelTimeout = useRef<number | null>(null);
   const isPulling = useRef(false);
 
-  const indicatorOpacity = useTransform(pullY, [0, 20, TRIGGER_THRESHOLD], [0, 0.55, 1]);
-  const indicatorScale = useTransform(pullY, [0, TRIGGER_THRESHOLD], [0.85, 1]);
+  const indicatorOpacity = useTransform(pullY, [0, 18, TRIGGER_THRESHOLD], [0, 0.6, 1]);
+  const indicatorScale = useTransform(pullY, [0, TRIGGER_THRESHOLD], [0.88, 1]);
 
   useEffect(() => {
     if (!isRefreshing && pullY.get() > 0 && !isPulling.current) {
       animate(pullY, 0, {
         type: "spring",
         stiffness: 340,
-        damping: 26,
+        damping: 28,
       });
     }
   }, [isRefreshing, pullY]);
 
   const applyPull = (rawDelta: number) => {
-    // Logarithmic/diminishing rubber-band resistance
-    const resisted = Math.min(MAX_PULL, Math.max(0, rawDelta * 0.45));
+    const resisted = Math.min(MAX_PULL, Math.max(0, rawDelta * 0.42));
     pullY.set(resisted);
     setArmed(resisted >= TRIGGER_THRESHOLD);
   };
 
   const releasePull = async () => {
+    if (!isPulling.current) return;
     isPulling.current = false;
     dragStartY.current = null;
     const current = pullY.get();
 
     if (current >= TRIGGER_THRESHOLD && !isRefreshing) {
       setArmed(false);
-      animate(pullY, 54, { type: "spring", stiffness: 360, damping: 28 });
+      animate(pullY, 48, { type: "spring", stiffness: 360, damping: 28 });
       await onRefresh();
       animate(pullY, 0, { type: "spring", stiffness: 320, damping: 26 });
     } else {
@@ -66,59 +64,16 @@ export function RubberBandRefresh({
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (window.scrollY > 2 || isRefreshing) return;
+    if (window.scrollY > 1 || isRefreshing) return;
     dragStartY.current = e.touches[0].clientY;
     isPulling.current = true;
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (dragStartY.current === null || window.scrollY > 2) return;
+    if (dragStartY.current === null || window.scrollY > 1) return;
     const delta = e.touches[0].clientY - dragStartY.current;
-    if (delta > 0) {
-      applyPull(delta);
-    }
-  };
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (e.pointerType === "touch") return;
-    // Allow dragging from non-interactive areas near top when scrolled to top
-    const target = e.target as HTMLElement;
-    if (
-      window.scrollY > 2 ||
-      isRefreshing ||
-      target.closest("button, input, textarea, select, a, label")
-    ) {
-      return;
-    }
-    dragStartY.current = e.clientY;
-    isPulling.current = true;
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (e.pointerType === "touch" || !isPulling.current || dragStartY.current === null) {
-      return;
-    }
-    const delta = e.clientY - dragStartY.current;
-    if (delta > 6 && window.scrollY <= 2) {
-      applyPull(delta);
-    }
-  };
-
-  const handleWheel = (e: React.WheelEvent) => {
-    // Support mouse-wheel / trackpad upward overscroll at top edge
-    if (window.scrollY > 2 || isRefreshing) return;
-    if (e.deltaY < 0) {
-      isPulling.current = true;
-      const next = Math.min(MAX_PULL, pullY.get() + Math.abs(e.deltaY) * 0.32);
-      pullY.set(next);
-      setArmed(next >= TRIGGER_THRESHOLD);
-
-      if (wheelTimeout.current) {
-        window.clearTimeout(wheelTimeout.current);
-      }
-      wheelTimeout.current = window.setTimeout(() => {
-        void releasePull();
-      }, 140);
+    if (delta > 12) {
+      applyPull(delta - 12);
     }
   };
 
@@ -126,19 +81,10 @@ export function RubberBandRefresh({
 
   return (
     <div
-      className="relative min-h-screen overflow-x-hidden"
+      className="relative min-h-screen overflow-x-clip"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={() => void releasePull()}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={() => {
-        if (isPulling.current) void releasePull();
-      }}
-      onPointerCancel={() => {
-        if (isPulling.current) void releasePull();
-      }}
-      onWheel={handleWheel}
     >
       {/* Top rubber-band pull indicator */}
       <motion.div

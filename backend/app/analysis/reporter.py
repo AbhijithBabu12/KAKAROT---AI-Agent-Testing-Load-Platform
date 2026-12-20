@@ -55,6 +55,11 @@ class ReportGenerator:
             "p95_latency_ms": summary.p95_latency_ms,
             "p99_latency_ms": summary.p99_latency_ms,
             "status_code_counts": summary.status_code_counts,
+            "capacity_profile": (
+                summary.capacity_profile.model_dump(mode="json")
+                if summary.capacity_profile
+                else None
+            ),
             "endpoint_metrics": {
                 k: v.model_dump(mode="json")
                 for k, v in summary.endpoint_metrics.items()
@@ -82,6 +87,8 @@ class ReportGenerator:
             f"{summary.requests_per_second} RPS (p95={summary.p95_latency_ms}ms, "
             f"error_rate={validation.error_rate * 100:.2f}%)."
         ]
+        if summary.capacity_profile and summary.capacity_profile.capacity_verdict:
+            findings.append(summary.capacity_profile.capacity_verdict)
         for check in validation.checks:
             if not check.passed:
                 findings.append(f"[{check.severity}] {check.check_name}: {check.details}")

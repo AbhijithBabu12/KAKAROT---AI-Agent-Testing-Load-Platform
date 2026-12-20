@@ -7,6 +7,7 @@ from app.llm.exceptions import (
     LLMAuthenticationError,
     LLMConfigurationError,
     LLMTemporaryError,
+    is_transient_http_status,
 )
 from app.schemas.llm import LLMRequest, LLMResponse
 
@@ -175,7 +176,7 @@ class GeminiProvider(BaseLLMProvider):
             except ValueError:
                 error_body = exc.response.text[:1000]
 
-            if status_code in (500, 502, 503, 504):
+            if is_transient_http_status(status_code):
                 raise LLMTemporaryError(
                     message=(
                         f"Gemini server temporarily unavailable. "

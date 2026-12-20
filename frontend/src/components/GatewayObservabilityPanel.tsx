@@ -46,10 +46,10 @@ export function GatewayObservabilityPanel({
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
                     p.circuit_state === "closed"
-                      ? "bg-[var(--color-accent)]"
+                      ? "bg-[var(--color-success)]"
                       : p.circuit_state === "half_open"
-                        ? "bg-[var(--color-accent)]"
-                        : "bg-[var(--color-accent)]"
+                        ? "bg-[var(--color-warning)]"
+                        : "bg-[var(--color-error)]"
                   }`}
                 />
                 {p.provider}
@@ -154,18 +154,18 @@ export function GatewayObservabilityPanel({
 
                   <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-[var(--color-rule)] pt-2 text-[10px] text-[var(--color-dim)]">
                     <span>
-                      ok <span className="text-[var(--color-accent)]">{status.success_count}</span>
+                      ok <span className="text-[var(--color-success)]">{status.success_count}</span>
                     </span>
                     <span>
-                      fail <span className="text-[var(--color-accent)]">{status.failure_count}</span>
+                      fail <span className={status.failure_count > 0 ? "text-[var(--color-error)]" : "text-[var(--color-muted)]"}>{status.failure_count}</span>
                     </span>
                     <span>
                       availability{" "}
                       <span
                         className={
                           status.is_available
-                            ? "text-[var(--color-accent)]"
-                            : "text-[var(--color-accent)]"
+                            ? "text-[var(--color-success)]"
+                            : "text-[var(--color-warning)]"
                         }
                       >
                         {status.is_available ? "ready" : "limited"}

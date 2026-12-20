@@ -41,6 +41,7 @@ async def create_campaign(
     return await service.create_campaign(
         name=payload.name,
         target=payload.target,
+        test_accounts=payload.test_accounts,
     )
 
 

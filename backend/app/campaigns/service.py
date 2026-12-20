@@ -6,6 +6,7 @@ from langgraph.types import Command
 
 from app.agents.schemas.target import Target
 from app.campaigns.repository import CampaignConflictError
+from app.campaigns.schemas import TestAccountInput
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,17 @@ class CampaignService:
         return {
             "configurable": {
                 "thread_id": campaign_id,
+            }
+        }
+
+    async def _runtime_graph_config(self, campaign_id: str) -> dict:
+        secrets: list[dict] = []
+        if hasattr(self.repository, "get_secrets"):
+            secrets = await self.repository.get_secrets(campaign_id)
+        return {
+            "configurable": {
+                "thread_id": campaign_id,
+                "test_accounts": secrets,
             }
         }
 
@@ -182,13 +194,34 @@ class CampaignService:
             error=None,
         )
 
-    async def create_campaign(self, name: str, target: Target):
+    async def create_campaign(
+        self,
+        name: str,
+        target: Target,
+        test_accounts: list[TestAccountInput] | None = None,
+    ):
         campaign_id = str(uuid4())
-        return await self.repository.create(
+        target_payload = target.model_dump(mode="json")
+
+        accounts_payload = [
+            acc.model_dump(mode="json")
+            for acc in (test_accounts or [])
+            if acc.role.strip() and (acc.username or acc.password or acc.token)
+        ]
+        if accounts_payload:
+            refs = dict(target_payload.get("credential_refs") or {})
+            for acc in accounts_payload:
+                refs.setdefault(acc["role"].strip(), f"vault:{acc['role'].strip()}")
+            target_payload["credential_refs"] = refs
+
+        created = await self.repository.create(
             campaign_id=campaign_id,
             name=name,
-            target=target.model_dump(mode="json"),
+            target=target_payload,
         )
+        if accounts_payload and hasattr(self.repository, "save_secrets"):
+            await self.repository.save_secrets(campaign_id, accounts_payload)
+        return created
 
     async def get_campaign(self, campaign_id: str):
         return await self.repository.get(campaign_id)
@@ -396,7 +429,7 @@ class CampaignService:
         if campaign is None:
             return
 
-        config = self._graph_config(campaign_id)
+        config = await self._runtime_graph_config(campaign_id)
         graph_input: dict | None = None
 
         try:
@@ -534,7 +567,7 @@ class CampaignService:
             (campaign.get("target") or {}).get("max_duration_seconds", 60)
         )
         exec_timeout = max(60.0, target_duration + 60.0)
-        config = self._graph_config(campaign_id)
+        config = await self._runtime_graph_config(campaign_id)
 
         try:
             result = await asyncio.wait_for(
@@ -643,7 +676,7 @@ class CampaignService:
             if claimed is None:
                 return None
 
-            config = self._graph_config(campaign_id)
+            config = await self._runtime_graph_config(campaign_id)
 
             try:
                 result = await self.graph.ainvoke(

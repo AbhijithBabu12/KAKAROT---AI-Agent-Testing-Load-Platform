@@ -8,7 +8,7 @@ from app.agents.safety import is_url_in_allowed_domains
 from app.agents.schemas.execution import ExecutionRequestRecord
 from app.agents.schemas.planning import PersonaWorkloadAllocation, WorkloadModel
 from app.agents.schemas.scenarios import Scenario, ScenarioType
-from app.agents.schemas.target import Target
+from app.agents.schemas.target import LoadProfile, Target
 from app.execution.credentials import ResolvedCredential
 
 
@@ -33,8 +33,25 @@ class _RateLimiter:
             self._next_allowed = max(now, self._next_allowed) + self._interval
 
 
+def compute_concurrency_steps(
+    max_vus: int,
+    load_profile: LoadProfile,
+) -> list[int]:
+    """Compute ascending concurrency steps for step-ramp capacity probing."""
+    bounded = max(1, max_vus)
+    if load_profile == LoadProfile.STEADY or bounded <= 1:
+        return [bounded]
+    candidates = [
+        max(1, bounded // 4),
+        max(1, bounded // 2),
+        max(1, (3 * bounded) // 4),
+        bounded,
+    ]
+    return list(dict.fromkeys(candidates))
+
+
 class HttpLoadWorker:
-    """Executes deterministic concurrent HTTP traffic guided by WorkloadModel."""
+    """Executes deterministic concurrent HTTP traffic with optional step-ramp probing."""
 
     def __init__(
         self,
@@ -109,6 +126,7 @@ class HttpLoadWorker:
         workload: WorkloadModel,
         credentials: dict[str, ResolvedCredential] | None = None,
         cookies: dict[str, dict[str, str]] | dict[str, str] | None = None,
+        tokens_by_persona: dict[str, str] | None = None,
     ) -> list[ExecutionRequestRecord]:
         base_url = str(target.target_url)
         scenario_map = self._build_scenario_requests(scenarios, target)
@@ -139,25 +157,41 @@ class HttpLoadWorker:
         )
         limiter = _RateLimiter(total_rps)
         duration = min(workload.duration_seconds, target.max_duration_seconds)
-        deadline = time.monotonic() + duration
 
+        # Preserve deterministic iteration counts when max_iterations_per_user is specified;
+        # otherwise use Target.load_profile for step-ramp capacity discovery.
+        if self.max_iterations_per_user is not None:
+            planned_vus = max(1, sum(a.virtual_users for a in allocations))
+            steps = [planned_vus]
+        else:
+            steps = compute_concurrency_steps(
+                target.max_virtual_users,
+                target.load_profile,
+            )
+
+        stage_duration = max(0.35, duration / len(steps))
         records: list[ExecutionRequestRecord] = []
         records_lock = asyncio.Lock()
 
         async def run_virtual_user(
             client: httpx.AsyncClient,
             allocation: PersonaWorkloadAllocation,
+            stage_vus: int,
+            stage_deadline: float,
         ) -> None:
             credential = (credentials or {}).get(allocation.credential_role or "")
 
             request_headers: dict[str, str] = {}
-            if credential and credential.token:
-                request_headers["Authorization"] = f"Bearer {credential.token}"
+            bearer = (
+                (tokens_by_persona or {}).get(allocation.persona_name)
+                or (credential.token if credential else None)
+            )
+            if bearer:
+                request_headers["Authorization"] = f"Bearer {bearer}"
 
             persona_cookies: dict[str, str] = {}
             if cookies:
                 if all(isinstance(value, str) for value in cookies.values()):
-                    # Backward compatibility for callers with one shared session.
                     persona_cookies = cookies  # type: ignore[assignment]
                 else:
                     persona_cookies = cookies.get(allocation.persona_name, {})  # type: ignore[arg-type]
@@ -176,9 +210,12 @@ class HttpLoadWorker:
                 user_requests = default_requests
 
             iteration = 0
-            think_seconds = min(allocation.think_time_ms / 1000.0, max(0.05, duration / 4))
+            think_seconds = min(
+                allocation.think_time_ms / 1000.0,
+                max(0.05, stage_duration / 4),
+            )
 
-            while time.monotonic() < deadline:
+            while time.monotonic() < stage_deadline:
                 if (
                     self.max_iterations_per_user is not None
                     and iteration >= self.max_iterations_per_user
@@ -189,7 +226,7 @@ class HttpLoadWorker:
                 iteration += 1
 
                 await limiter.acquire()
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= stage_deadline:
                     break
 
                 req_start = time.perf_counter()
@@ -228,10 +265,11 @@ class HttpLoadWorker:
                             latency_ms=latency_ms,
                             success=success,
                             error=error_msg,
+                            concurrency_level=stage_vus,
                         )
                     )
 
-                remaining = deadline - time.monotonic()
+                remaining = stage_deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 if (
@@ -241,14 +279,44 @@ class HttpLoadWorker:
                     break
                 await asyncio.sleep(min(think_seconds, remaining))
 
-        async def run_all(client: httpx.AsyncClient) -> None:
-            tasks = [
-                asyncio.create_task(run_virtual_user(client, allocation))
-                for allocation in allocations
-                for _ in range(allocation.virtual_users)
+        def _allocations_for_stage(stage_vus: int) -> list[tuple[PersonaWorkloadAllocation, int]]:
+            total_base = max(1, sum(a.virtual_users for a in allocations))
+            if self.max_iterations_per_user is not None:
+                return [(a, a.virtual_users) for a in allocations]
+
+            # Distribute stage_vus across personas cleanly.
+            counts = [
+                max(0, round(stage_vus * (a.virtual_users / total_base)))
+                for a in allocations
             ]
-            if tasks:
-                await asyncio.gather(*tasks)
+            while sum(counts) < stage_vus:
+                idx = sum(counts) % len(allocations)
+                counts[idx] += 1
+            while sum(counts) > stage_vus:
+                for i in range(len(counts) - 1, -1, -1):
+                    if counts[i] > 0 and sum(counts) > stage_vus:
+                        counts[i] -= 1
+            if sum(counts) == 0:
+                counts[0] = 1
+            return [
+                (alloc, cnt)
+                for alloc, cnt in zip(allocations, counts)
+                if cnt > 0
+            ]
+
+        async def run_all(client: httpx.AsyncClient) -> None:
+            for stage_vus in steps:
+                stage_deadline = time.monotonic() + stage_duration
+                stage_allocs = _allocations_for_stage(stage_vus)
+                tasks = [
+                    asyncio.create_task(
+                        run_virtual_user(client, allocation, stage_vus, stage_deadline)
+                    )
+                    for allocation, count in stage_allocs
+                    for _ in range(count)
+                ]
+                if tasks:
+                    await asyncio.gather(*tasks)
 
         if self._external_client is not None:
             await run_all(self._external_client)

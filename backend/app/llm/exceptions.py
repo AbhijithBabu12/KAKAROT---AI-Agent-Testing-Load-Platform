@@ -29,6 +29,11 @@ class LLMTemporaryError(LLMProviderError):
     pass
 
 
+def is_transient_http_status(status_code: int) -> bool:
+    """Whether an HTTP response is worth retrying at the same provider."""
+    return status_code in {408, 425, 500, 502, 503, 504}
+
+
 class LLMStructuredOutputError(LLMProviderError):
     """Raised when an LLM response cannot be parsed or validated against a schema."""
     pass

@@ -35,10 +35,11 @@ UI ACTION EXECUTION:
 For functional browser scenarios, emit explicit ScenarioStep fields:
 operation (navigate, fill, click, select, assert_visible, assert_text), selector,
 value, and credential_field (username, password, or token where applicable).
-Use only selectors supported by observed page/form evidence. Never put secrets
-in value; use credential_field to request a runtime credential. For an observed
-login form, create a login scenario whose steps fill the observed username and
-password selectors using credential_field, then click the observed submit
+Use only selectors supported by observed page/form evidence. For <select> dropdowns
+(tag=select), ALWAYS use operation="select" with one of the observed options.
+Never put secrets in value; use credential_field to request a runtime credential.
+For an observed login form, create a login scenario whose steps fill the observed
+username and password selectors using credential_field, then click the observed submit
 control and assert an observed authenticated page element. Set required_persona
 to the authenticated persona. Put later protected-page scenarios on that same
 persona so they reuse its isolated session.

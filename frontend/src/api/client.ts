@@ -5,9 +5,30 @@ import type {
   CampaignResultsResponse,
   LLMObservabilityResponse,
   TargetConfig,
+  TestAccountInput,
 } from "../types/kakarot";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "";
+const ENV_API_KEY = import.meta.env.VITE_API_KEY?.trim() ?? "";
+const API_KEY_STORAGE = "kakarot_api_key";
+
+export function getStoredApiKey(): string {
+  if (typeof window !== "undefined") {
+    const saved = window.localStorage.getItem(API_KEY_STORAGE)?.trim();
+    if (saved) return saved;
+  }
+  return ENV_API_KEY;
+}
+
+export function setStoredApiKey(value: string): void {
+  if (typeof window === "undefined") return;
+  const trimmed = value.trim();
+  if (trimmed) {
+    window.localStorage.setItem(API_KEY_STORAGE, trimmed);
+  } else {
+    window.localStorage.removeItem(API_KEY_STORAGE);
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -19,9 +40,11 @@ export class ApiError extends Error {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const apiKey = getStoredApiKey();
   const response = await fetch(`${API_BASE}${path}`, {
     headers: {
       "Content-Type": "application/json",
+      ...(apiKey ? { "X-Kakarot-Key": apiKey } : {}),
       ...(init?.headers ?? {}),
     },
     ...init,
@@ -65,7 +88,11 @@ export const kakarotApi = {
       { method: "DELETE" }
     ),
 
-  createCampaign: (payload: { name: string; target: TargetConfig }) =>
+  createCampaign: (payload: {
+    name: string;
+    target: TargetConfig;
+    test_accounts?: TestAccountInput[];
+  }) =>
     requestJson<CampaignRecord>("/api/v1/campaigns", {
       method: "POST",
       body: JSON.stringify(payload),

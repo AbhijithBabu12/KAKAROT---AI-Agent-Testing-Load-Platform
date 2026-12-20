@@ -9,7 +9,7 @@ class CampaignDatabase:
         self.database_path = Path(database_path)
 
     async def initialize(self) -> None:
-        """Create the database directory, campaign table, and indexes."""
+        """Create the database directory, campaign tables, and indexes."""
 
         self.database_path.parent.mkdir(
             parents=True,
@@ -32,6 +32,17 @@ class CampaignDatabase:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     error TEXT
+                )
+                """
+            )
+
+            await db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS campaign_secrets (
+                    campaign_id TEXT PRIMARY KEY,
+                    secrets_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
                 )
                 """
             )

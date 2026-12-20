@@ -1,4 +1,4 @@
-/* Hallmark | Kakarot brand tokens | redesign: full | v2.0.0 */
+/* Kakarot liquid-glass palette */
 :root {
   --space-3xs: 2px;
   --space-2xs: 4px;
@@ -20,30 +20,39 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-micro: 120ms;
   --dur-short: 220ms;
+
   --color-paper: #0b0d0a;
-  --color-paper-2: #151813;
-  --color-paper-3: #20241d;
+  --color-paper-2: rgb(21 24 19 / 78%);
+  --color-paper-3: rgb(31 35 28 / 88%);
   --color-ink: #f4f5f0;
   --color-ink-2: #d1d5cb;
   --color-muted: #a3aa9b;
   --color-dim: #828a79;
-  --color-rule: #343a2f;
-  --color-accent: #b8ec58;
-  --color-accent-ink: #161b0c;
-  --color-focus: #c5f56b;
+  --color-rule: rgb(209 213 203 / 15%);
+  --color-accent: #f2d447;
+  --color-accent-ink: #191708;
+  --color-focus: #ffe66d;
   --color-error: #ff9f96;
   --color-success: #b8ec58;
   --color-warning: #f2c777;
   --color-mask: #080908;
-  --border-line: #343a2f;
-  --border-line-strong: #59624f;
+
+  --border-line: rgb(209 213 203 / 15%);
+  --border-line-strong: rgb(242 212 71 / 38%);
+  --glass-fill: rgb(24 28 25 / 70%);
+  --glass-fill-raised: rgb(32 36 31 / 82%);
+  --glass-fill-soft: rgb(255 255 255 / 4%);
+  --glass-edge: rgb(255 255 255 / 19%);
+  --glass-shadow: 0 20px 46px rgb(0 0 0 / 34%);
+  --glass-blur: 18px;
+
   --font-display: "Inter", system-ui, sans-serif;
   --font-body: "Inter", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
   --container: 1480px;
   --gutter: 40px;
-  --radius-small: 4px;
-  --radius-panel: 8px;
+  --radius-small: 10px;
+  --radius-panel: 18px;
   --radius-pill: 999px;
   color-scheme: dark;
 }

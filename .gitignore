@@ -3,6 +3,8 @@
 .env
 .env.*
 !.env.example
+*.secret.key
+.kakarot.secret.key
 
 # Python
 __pycache__/
@@ -69,3 +71,17 @@ desktop.ini
 
 # Docker local overrides
 docker-compose.override.yml
+
+# SQLite WAL / runtime data
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+data/
+
+# SSH / private keys
+*.pem
+*.key
+
+# TypeScript build cache
+*.tsbuildinfo

@@ -1,14 +1,24 @@
 export type TargetEnvironment = "local" | "development" | "staging" | "production";
+export type LoadProfile = "step_ramp" | "steady";
+
+export interface TestAccountInput {
+  role: string;
+  username?: string | null;
+  password?: string | null;
+  token?: string | null;
+}
 
 export interface TargetConfig {
   name: string;
   target_url: string;
   openapi_url?: string | null;
+  postman_collection?: Record<string, unknown> | null;
   environment: TargetEnvironment;
   allow_production: boolean;
   objective: string;
   allowed_domains: string[];
   credential_refs: Record<string, string>;
+  load_profile?: LoadProfile;
   max_virtual_users: number;
   max_requests_per_second: number;
   max_duration_seconds: number;
@@ -182,6 +192,27 @@ export interface EndpointExecutionMetrics {
   p95_latency_ms: number;
 }
 
+export interface ConcurrencyStageMetrics {
+  virtual_users: number;
+  total_requests: number;
+  successful_requests: number;
+  failed_requests: number;
+  error_rate: number;
+  requests_per_second: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  passed: boolean;
+}
+
+export interface CapacityProfile {
+  load_profile: LoadProfile;
+  max_tested_users: number;
+  recommended_max_concurrent_users: number;
+  breaking_point_users?: number | null;
+  capacity_verdict: string;
+  stages: ConcurrencyStageMetrics[];
+}
+
 export interface ExecutionSummary {
   total_requests: number;
   successful_requests: number;
@@ -198,6 +229,7 @@ export interface ExecutionSummary {
   p99_latency_ms: number;
   status_code_counts: Record<string, number>;
   endpoint_metrics: Record<string, EndpointExecutionMetrics>;
+  capacity_profile?: CapacityProfile | null;
   errors: string[];
 }
 

@@ -19,7 +19,7 @@ export interface MagicSurfaceProps {
   style?: CSSProperties;
   /** Corner radius in pixels. Keep it in sync with the wrapped card. */
   radius?: number;
-  /** RGB triple used for the halo, e.g. "163, 230, 53". */
+  /** RGB triple used for the halo, e.g. "242, 212, 71". */
   glowColor?: string;
   spotlightRadius?: number;
   enableBorderGlow?: boolean;
@@ -43,7 +43,7 @@ export function MagicSurface({
   className = "",
   style,
   radius = 16,
-  glowColor = "163, 230, 53",
+  glowColor = "242, 212, 71",
   spotlightRadius = 200,
   enableBorderGlow = true,
   enableSpotlight = true,

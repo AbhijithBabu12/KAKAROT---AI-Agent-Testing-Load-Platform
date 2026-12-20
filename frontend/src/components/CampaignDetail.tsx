@@ -5,12 +5,16 @@ import {
   BarChart3,
   Bug,
   Check,
+  CheckCircle2,
   CircleSlash,
   Copy,
   Cpu,
+  Download,
+  FileDown,
   FileText,
   Gauge,
   Globe,
+  Lightbulb,
   Play,
   RotateCcw,
   Trash2,
@@ -28,6 +32,7 @@ import type {
   CampaignRecord,
   CampaignReportResponse,
   CampaignResultsResponse,
+  CapacityProfile,
 } from "../types/kakarot";
 import { StatusBadge } from "./StatusBadge";
 import { MagicSurface } from "./effects/MagicSurface";
@@ -132,6 +137,34 @@ export function CampaignDetail({
     );
     setCopiedReport(true);
     window.setTimeout(() => setCopiedReport(false), 1800);
+  };
+
+  const handleDownloadJson = () => {
+    if (!reportData?.report) return;
+    const blob = new Blob([JSON.stringify(reportData.report, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const slug =
+      reportData.report.campaign_name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "campaign";
+    link.href = url;
+    link.download = `kakarot-report-${slug}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!reportData?.report) return;
+    const { downloadCampaignReportPdf } = await import("../utils/pdfReport");
+    downloadCampaignReportPdf(
+      campaign,
+      reportData.report,
+      results?.execution_results ?? null
+    );
   };
 
   const stageStatus =
@@ -342,11 +375,11 @@ export function CampaignDetail({
         {activeTab === "plan" && (
           <motion.div
             key="tab-plan"
-            initial={{ opacity: 0, y: 8, filter: "blur(4px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-5"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="space-y-4"
           >
           {plan?.application_map ? (
             <div className="space-y-3">
@@ -537,13 +570,13 @@ export function CampaignDetail({
 
           {plan?.planning_result &&
             plan.planning_result.rejected_scenarios.length > 0 && (
-              <div className="rounded-xl border border-[var(--color-accent)] bg-[var(--color-accent)] p-4">
-                <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-accent)]">
-                  <AlertTriangle className="h-4 w-4" />
+              <div className="dashboard-alert dashboard-alert--warning rounded-xl border p-4">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-warning)]">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
                   Rejected by evidence grounding (
                   {plan.planning_result.rejected_scenarios.length})
                 </div>
-                <ul className="mt-2 space-y-1 text-xs text-amber-100/80">
+                <ul className="mt-2 space-y-1 text-xs text-[var(--color-ink-2)]">
                   {plan.planning_result.rejected_scenarios.map((item, index) => (
                     <li key={index}>• {item}</li>
                   ))}
@@ -666,11 +699,11 @@ export function CampaignDetail({
         {activeTab === "execution" && (
           <motion.div
             key="tab-execution"
-            initial={{ opacity: 0, y: 8, filter: "blur(4px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-5"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="space-y-4"
           >
           {results?.safety_result && (
             <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4">
@@ -687,7 +720,7 @@ export function CampaignDetail({
                 {results.safety_result.checks.map((c, index) => (
                   <span
                     key={`${c}-${index}`}
-                    className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)] px-2.5 py-1 text-[11px] text-[var(--color-accent)]"
+                    className="rounded-lg border border-[var(--color-success)]/45 bg-[var(--color-success)]/12 px-2.5 py-1 text-[11px] text-[var(--color-success)]"
                   >
                     ✓ {c}
                   </span>
@@ -695,7 +728,7 @@ export function CampaignDetail({
                 {results.safety_result.violations.map((v, index) => (
                   <span
                     key={`${v}-${index}`}
-                    className="rounded-lg border border-[var(--color-accent)] bg-[var(--color-accent)] px-2.5 py-1 text-[11px] text-[var(--color-accent)]"
+                    className="rounded-lg border border-[var(--color-error)]/50 bg-[var(--color-error)]/12 px-2.5 py-1 text-[11px] text-[var(--color-error)]"
                   >
                     ✕ {v}
                   </span>
@@ -750,29 +783,36 @@ export function CampaignDetail({
                 ))}
               </div>
 
+              {results.execution_results.capacity_profile && (
+                <CapacityProfileSection
+                  capacity={results.execution_results.capacity_profile}
+                />
+              )}
+
               {Object.keys(results.execution_results.status_code_counts).length >
                 0 && (
                 <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] px-4 py-3">
                   <span className="flex items-center gap-1.5 text-xs text-[var(--color-ink-2)]">
                     <BarChart3 className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-                    Status codes
+                    Status &amp; action breakdown
                   </span>
                   {Object.entries(results.execution_results.status_code_counts)
-                    .sort(([a], [b]) => Number(a) - Number(b))
+                    .sort(([a], [b]) => a.localeCompare(b))
                     .map(([code, count]) => {
                       const numeric = Number(code);
-                      const tone =
-                        numeric >= 500
-                          ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent)]"
-                          : numeric >= 400
-                            ? "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent)]"
-                            : "border-[var(--color-accent)] bg-[var(--color-accent)] text-[var(--color-accent)]";
+                      const isErr = code === "error" || numeric >= 500;
+                      const isWarn = !isErr && numeric >= 400;
+                      const tone = isErr
+                        ? "border-[var(--color-error)]/60 bg-[var(--color-error)]/10 text-[var(--color-error)]"
+                        : isWarn
+                          ? "border-[var(--color-warning)]/60 bg-[var(--color-warning)]/10 text-[var(--color-warning)]"
+                          : "border-[var(--color-success)]/50 bg-[var(--color-success)]/10 text-[var(--color-success)]";
                       return (
                         <span
                           key={code}
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] ${tone}`}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${tone}`}
                         >
-                          {code} × {count}
+                          {code === "ui_ok" ? "UI OK" : code} × {count}
                         </span>
                       );
                     })}
@@ -780,12 +820,12 @@ export function CampaignDetail({
               )}
 
               {results.execution_results.errors.length > 0 && (
-                <div className="rounded-xl border border-[var(--color-accent)] bg-[var(--color-accent)] p-4">
-                  <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-accent)]">
-                    <Bug className="h-4 w-4" />
+                <div className="dashboard-alert dashboard-alert--error rounded-xl border p-4">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-error)]">
+                    <Bug className="h-4 w-4 shrink-0" />
                     Worker errors ({results.execution_results.errors.length})
                   </div>
-                  <ul className="mt-2 space-y-1 text-[11px] text-[var(--color-accent)]">
+                  <ul className="mt-2 space-y-1 text-[11px] text-[var(--color-ink-2)]">
                     {results.execution_results.errors
                       .slice(0, 8)
                       .map((error, index) => (
@@ -794,7 +834,7 @@ export function CampaignDetail({
                         </li>
                       ))}
                     {results.execution_results.errors.length > 8 && (
-                      <li className="text-[var(--color-accent)]">
+                      <li className="text-[var(--color-muted)]">
                         + {results.execution_results.errors.length - 8} more
                       </li>
                     )}
@@ -870,122 +910,237 @@ export function CampaignDetail({
         {activeTab === "report" && (
           <motion.div
             key="tab-report"
-            initial={{ opacity: 0, y: 8, filter: "blur(4px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="space-y-5"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="space-y-4"
           >
           {reportData?.report ? (
+            (() => {
+              const report = reportData.report;
+              const snapshot = report.metrics_snapshot as Record<string, unknown>;
+              const capacity =
+                results?.execution_results?.capacity_profile ??
+                (snapshot?.capacity_profile as CapacityProfile | undefined) ??
+                null;
+              const totalReq = Number(
+                snapshot?.total_requests ??
+                  results?.execution_results?.total_requests ??
+                  0
+              );
+              const okReq = Number(
+                snapshot?.successful_requests ??
+                  results?.execution_results?.successful_requests ??
+                  0
+              );
+              const successRate =
+                totalReq > 0 ? ((okReq / totalReq) * 100).toFixed(1) : "0.0";
+              const p50Ms = Number(
+                snapshot?.p50_latency_ms ??
+                  results?.execution_results?.p50_latency_ms ??
+                  0
+              );
+              const p95Ms = Number(
+                snapshot?.p95_latency_ms ??
+                  results?.execution_results?.p95_latency_ms ??
+                  0
+              );
+              const passedChecks = reportData.validation_results?.passed_checks ?? 0;
+              const totalChecks = reportData.validation_results?.total_checks ?? 0;
+
+              return (
             <>
               <MagicSurface radius={16} spotlightRadius={240}>
                 <div className="rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2.5">
-                      <Cpu className="h-4 w-4 text-[var(--color-accent)]" />
-                      <span className="font-display text-sm font-semibold text-[var(--color-ink)]">
-                        AI Campaign Assessment
-                      </span>
-                      <StatusBadge status={reportData.report.overall_verdict} />
-                    </div>
-                    <p className="text-sm leading-relaxed text-[var(--color-ink-2)]">
-                      {reportData.report.executive_summary}
-                    </p>
-                  </div>
-
-                  <PulseConfirmButton
-                    label={copiedReport ? "Copied JSON" : "Copy Report JSON"}
-                    icon={
-                      <BlurCrossfadeIcon iconKey={copiedReport ? "done" : "copy"}>
-                        {copiedReport ? (
-                          <Check className="h-3.5 w-3.5 text-[var(--color-accent)]" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </BlurCrossfadeIcon>
-                    }
-                    variant="neutral"
-                    onConfirm={handleCopyReport}
-                    className="px-3 py-1.5 text-xs"
-                  />
-                </div>
-
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  <div className="rounded-xl bg-[var(--color-paper-2)]/80 p-3.5 text-xs">
-                    <div className="font-medium text-[var(--color-ink-2)]">Key Findings</div>
-                    <ul className="mt-2 space-y-1 text-[var(--color-muted)]">
-                      {reportData.report.key_findings.map((item, i) => (
-                        <li key={i}>• {item}</li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="rounded-xl bg-[var(--color-paper-2)]/80 p-3.5 text-xs">
-                    <div className="font-medium text-[var(--color-accent)]">
-                      Recommendations
-                    </div>
-                    <ul className="mt-2 space-y-1 text-[var(--color-muted)]">
-                      {reportData.report.recommendations.map((item, i) => (
-                        <li key={i}>• {item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-
-                <div className="mt-3 grid gap-4 md:grid-cols-2">
-                  <div className="rounded-xl bg-[var(--color-paper-2)]/80 p-3.5 text-xs">
-                    <div className="flex items-center gap-2 font-medium text-[var(--color-accent)]">
-                      <AlertTriangle className="h-3.5 w-3.5" />
-                      Bottlenecks
-                    </div>
-                    {reportData.report.bottlenecks.length > 0 ? (
-                      <ul className="mt-2 space-y-1 text-[var(--color-muted)]">
-                        {reportData.report.bottlenecks.map((item, i) => (
-                          <li key={i}>• {item}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="mt-2 text-[var(--color-dim)]">
-                        No bottlenecks detected in this run.
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="max-w-2xl space-y-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <Cpu className="h-4 w-4 text-[var(--color-accent)]" />
+                        <span className="font-display text-base font-semibold text-[var(--color-ink)]">
+                          Campaign Health &amp; Capacity Report
+                        </span>
+                        <StatusBadge status={report.overall_verdict} />
+                      </div>
+                      <p className="text-sm leading-relaxed text-[var(--color-ink-2)]">
+                        {report.executive_summary}
                       </p>
-                    )}
-                  </div>
-
-                  <div className="rounded-xl bg-[var(--color-paper-2)]/80 p-3.5 text-xs">
-                    <div className="flex items-center gap-2 font-medium text-[var(--color-accent)]">
-                      <Bug className="h-3.5 w-3.5" />
-                      Root causes
                     </div>
-                    {reportData.report.root_causes.length > 0 ? (
-                      <ul className="mt-2 space-y-1 text-[var(--color-muted)]">
-                        {reportData.report.root_causes.map((item, i) => (
-                          <li key={i}>• {item}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="mt-2 text-[var(--color-dim)]">
-                        No root-cause regressions identified.
-                      </p>
-                    )}
-                  </div>
-                </div>
 
-                <details className="mt-3 rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)]/80 p-3.5 text-xs">
-                  <summary className="cursor-pointer select-none font-medium text-[var(--color-ink-2)]">
-                    Metrics snapshot
-                  </summary>
-                  <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-[var(--color-paper)] p-3 text-[10px] leading-relaxed text-[var(--color-muted)]">
-                    {JSON.stringify(reportData.report.metrics_snapshot, null, 2)}
-                  </pre>
-                </details>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <PulseConfirmButton
+                        label="Export PDF"
+                        icon={<FileDown className="h-3.5 w-3.5" />}
+                        variant="primary"
+                        onConfirm={handleDownloadPdf}
+                        className="px-3.5 py-1.5 text-xs"
+                      />
+                      <PulseConfirmButton
+                        label="Download JSON"
+                        icon={<Download className="h-3.5 w-3.5" />}
+                        variant="neutral"
+                        onConfirm={handleDownloadJson}
+                        className="px-3 py-1.5 text-xs"
+                      />
+                      <PulseConfirmButton
+                        label={copiedReport ? "Copied" : "Copy JSON"}
+                        icon={
+                          <BlurCrossfadeIcon iconKey={copiedReport ? "done" : "copy"}>
+                            {copiedReport ? (
+                              <Check className="h-3.5 w-3.5 text-[var(--color-accent)]" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </BlurCrossfadeIcon>
+                        }
+                        variant="neutral"
+                        onConfirm={handleCopyReport}
+                        className="px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* At-a-glance KPI strip */}
+                  <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]/70 p-3.5">
+                      <div className="text-[11px] text-[var(--color-dim)]">
+                        Safe Concurrent Users
+                      </div>
+                      <div className="mt-1 text-lg font-semibold text-[var(--color-accent)]">
+                        {capacity
+                          ? `${capacity.recommended_max_concurrent_users} users`
+                          : `${campaign.target.max_virtual_users} tested`}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--color-muted)]">
+                        {capacity?.breaking_point_users
+                          ? `Slowdown started at ${capacity.breaking_point_users} users`
+                          : "Handled load cleanly"}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]/70 p-3.5">
+                      <div className="text-[11px] text-[var(--color-dim)]">
+                        Action Success Rate
+                      </div>
+                      <div className="mt-1 text-lg font-semibold text-[var(--color-ink)]">
+                        {successRate}%
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--color-muted)]">
+                        {okReq} of {totalReq} checks succeeded
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]/70 p-3.5">
+                      <div className="text-[11px] text-[var(--color-dim)]">
+                        Response Speed
+                      </div>
+                      <div className="mt-1 text-lg font-semibold text-[var(--color-ink)]">
+                        {p50Ms.toFixed(0)} ms
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--color-muted)]">
+                        95th percentile: {p95Ms.toFixed(0)} ms
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]/70 p-3.5">
+                      <div className="text-[11px] text-[var(--color-dim)]">
+                        Reliability Gates
+                      </div>
+                      <div className="mt-1 text-lg font-semibold text-[var(--color-ink)]">
+                        {passedChecks} / {totalChecks}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--color-muted)]">
+                        {passedChecks === totalChecks
+                          ? "All automated gates passed"
+                          : `${totalChecks - passedChecks} gate(s) need attention`}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </MagicSurface>
+
+              {capacity && <CapacityProfileSection capacity={capacity} />}
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4 text-xs">
+                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[var(--color-ink)]">
+                    <CheckCircle2 className="h-4 w-4 text-[var(--color-accent)]" />
+                    What Happened (Key Findings)
+                  </div>
+                  <ul className="mt-3 space-y-2 leading-relaxed text-[var(--color-ink-2)]">
+                    {report.key_findings.map((item, i) => (
+                      <li key={i} className="flex gap-2">
+                        <span className="text-[var(--color-accent)]">•</span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4 text-xs">
+                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[var(--color-accent)]">
+                    <Lightbulb className="h-4 w-4" />
+                    What To Fix Next (Recommendations)
+                  </div>
+                  <ul className="mt-3 space-y-2 leading-relaxed text-[var(--color-ink-2)]">
+                    {report.recommendations.map((item, i) => (
+                      <li key={i} className="flex gap-2">
+                        <span className="text-[var(--color-accent)]">•</span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4 text-xs">
+                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[var(--color-warning)]">
+                    <AlertTriangle className="h-4 w-4" />
+                    Slowdowns Found (Bottlenecks)
+                  </div>
+                  {report.bottlenecks.length > 0 ? (
+                    <ul className="mt-3 space-y-2 leading-relaxed text-[var(--color-muted)]">
+                      {report.bottlenecks.map((item, i) => (
+                        <li key={i} className="flex gap-2">
+                          <span>•</span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 text-[var(--color-dim)]">
+                      No bottlenecks detected in this run.
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4 text-xs">
+                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[var(--color-error)]">
+                    <Bug className="h-4 w-4" />
+                    Why Failures Occurred (Root Causes)
+                  </div>
+                  {report.root_causes.length > 0 ? (
+                    <ul className="mt-3 space-y-2 leading-relaxed text-[var(--color-muted)]">
+                      {report.root_causes.map((item, i) => (
+                        <li key={i} className="flex gap-2">
+                          <span>•</span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-3 text-[var(--color-dim)]">
+                      No root-cause regressions identified.
+                    </p>
+                  )}
+                </div>
+              </div>
 
               {reportData.validation_results && (
                 <div className="space-y-2.5">
                   <h4 className="font-display text-xs font-semibold text-[var(--color-ink-2)]">
-                    Deterministic Validation Checks (
+                    Automated Validation Gates (
                     {reportData.validation_results.passed_checks}/
                     {reportData.validation_results.total_checks} passed)
                   </h4>
@@ -1077,7 +1232,18 @@ export function CampaignDetail({
                   ))}
                 </div>
               )}
+
+              <details className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-4 text-xs">
+                <summary className="cursor-pointer select-none font-medium text-[var(--color-ink-2)]">
+                  Technical Metrics JSON (Raw Snapshot)
+                </summary>
+                <pre className="mt-3 max-h-64 overflow-auto rounded-lg bg-[var(--color-paper)] p-3 text-[10px] leading-relaxed text-[var(--color-muted)]">
+                  {JSON.stringify(report.metrics_snapshot, null, 2)}
+                </pre>
+              </details>
             </>
+              );
+            })()
           ) : (
             <div className="rounded-xl border border-dashed border-[var(--color-rule)] p-6 text-center text-xs text-[var(--color-dim)]">
               Validation assertions and the final AI report appear once execution completes.
@@ -1086,6 +1252,107 @@ export function CampaignDetail({
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+function CapacityProfileSection({ capacity }: { capacity: CapacityProfile }) {
+  const maxP95 = Math.max(
+    1000,
+    ...capacity.stages.map((stage) => stage.p95_latency_ms || 0)
+  );
+
+  return (
+    <div className="rounded-2xl border border-[var(--color-rule)] bg-[var(--color-paper-2)] p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-[var(--color-accent)]" />
+            <h4 className="font-display text-sm font-semibold text-[var(--color-ink)]">
+              Concurrent User Capacity &amp; Breaking Point
+            </h4>
+          </div>
+          <p className="mt-1 text-xs text-[var(--color-muted)]">
+            {capacity.capacity_verdict}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2 text-[11px]">
+          <span className="rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-paper)] px-2.5 py-1 text-[var(--color-accent)]">
+            Safe limit: {capacity.recommended_max_concurrent_users} users
+          </span>
+          <span className="rounded-lg border border-[var(--color-rule)] bg-[var(--color-paper)] px-2.5 py-1 text-[var(--color-ink-2)]">
+            Max tested: {capacity.max_tested_users} users
+          </span>
+          {capacity.breaking_point_users ? (
+            <span className="rounded-lg border border-[var(--color-error)]/50 bg-[var(--color-paper)] px-2.5 py-1 text-[var(--color-error)]">
+              Degraded at {capacity.breaking_point_users} users
+            </span>
+          ) : (
+            <span className="rounded-lg border border-[var(--color-success)]/50 bg-[var(--color-paper)] px-2.5 py-1 text-[var(--color-success)]">
+              No breaking point hit
+            </span>
+          )}
+        </div>
+      </div>
+
+      {capacity.stages.length > 0 && (
+        <div className="mt-4 space-y-2">
+          {capacity.stages.map((stage) => {
+            const barWidth = Math.min(
+              100,
+              Math.max(4, (stage.p95_latency_ms / maxP95) * 100)
+            );
+            return (
+              <div
+                key={stage.virtual_users}
+                className="rounded-xl border border-[var(--color-rule)] bg-[var(--color-paper)]/70 px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        stage.passed
+                          ? "bg-[var(--color-success)]"
+                          : "bg-[var(--color-error)]"
+                      }`}
+                    />
+                    <span className="font-medium text-[var(--color-ink)]">
+                      {stage.virtual_users} concurrent user
+                      {stage.virtual_users === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--color-muted)]">
+                    <span>{stage.total_requests} req</span>
+                    <span>{stage.requests_per_second} RPS</span>
+                    <span>p95 {stage.p95_latency_ms} ms</span>
+                    <span>errors {(stage.error_rate * 100).toFixed(1)}%</span>
+                    <span
+                      className={`font-medium ${
+                        stage.passed
+                          ? "text-[var(--color-success)]"
+                          : "text-[var(--color-error)]"
+                      }`}
+                    >
+                      {stage.passed ? "SMOOTH" : "DEGRADED"}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-paper-2)]">
+                  <div
+                    className={`h-full rounded-full ${
+                      stage.passed
+                        ? "bg-[var(--color-accent)]"
+                        : "bg-[var(--color-error)]"
+                    }`}
+                    style={{ width: `${barWidth}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -28,13 +28,16 @@ class BrowserExecutionWorker:
         self,
         browser_manager_factory: Callable[[], BrowserManager] | None = None,
         navigation_timeout_ms: int = 15000,
+        action_timeout_ms: int = 5000,
         max_scenarios: int = 5,
     ):
         self.browser_manager_factory = (
             browser_manager_factory or (lambda: BrowserManager(headless=True))
         )
         self.navigation_timeout_ms = navigation_timeout_ms
+        self.action_timeout_ms = action_timeout_ms
         self.max_scenarios = max_scenarios
+        self.last_tokens_by_persona: dict[str, str] = {}
 
     async def execute(
         self,
@@ -85,6 +88,7 @@ class BrowserExecutionWorker:
 
         records: list[ExecutionRequestRecord] = []
         cookies_by_persona: dict[str, dict[str, str]] = {}
+        self.last_tokens_by_persona = {}
         if not browser_scenarios and is_url_in_allowed_domains(
             base_url, target.allowed_domains
         ):
@@ -146,9 +150,12 @@ class BrowserExecutionWorker:
                     if persona_name not in pages_by_persona:
                         context = await context_for(persona_name)
                         if context is not None and hasattr(context, "new_page"):
-                            pages_by_persona[persona_name] = await context.new_page()
+                            page_obj = await context.new_page()
                         else:
-                            pages_by_persona[persona_name] = await manager.new_page()
+                            page_obj = await manager.new_page()
+                        if hasattr(page_obj, "set_default_timeout"):
+                            page_obj.set_default_timeout(self.action_timeout_ms)
+                        pages_by_persona[persona_name] = page_obj
                     return pages_by_persona[persona_name]
 
                 async def record_step(
@@ -329,7 +336,11 @@ class BrowserExecutionWorker:
                         if step.operation == ScenarioAction.NAVIGATE and not step.value:
                             continue
                         started = time.perf_counter()
-                        method = f"UI_{step.operation.value.upper()}"
+                        method = (
+                            "NAVIGATE"
+                            if step.operation == ScenarioAction.NAVIGATE
+                            else f"UI_{step.operation.value.upper()}"
+                        )
                         try:
                             await self._execute_step(page, step, credential, base_url, target)
                             await record_step(
@@ -348,6 +359,12 @@ class BrowserExecutionWorker:
                         step.credential_field is not None for step in scenario.steps
                     ):
                         login_done.add(persona_name)
+
+                # Extract any JWT/bearer tokens from localStorage/sessionStorage.
+                for persona_name, page_obj in pages_by_persona.items():
+                    token = await self._extract_storage_token(page_obj)
+                    if token:
+                        self.last_tokens_by_persona[persona_name] = token
 
                 # Return one isolated session cookie set per persona for HTTP workers.
                 for persona_name, context in contexts.items():
@@ -425,6 +442,23 @@ class BrowserExecutionWorker:
         login_url: str,
     ) -> None:
         """Fill an observed, conventional username/password form without guessing values."""
+        # If password field is hidden inside a modal/drawer, click a Sign In trigger first.
+        pwd_probe = page.locator('input[type="password"]').first
+        if not (await pwd_probe.count() and await pwd_probe.is_visible()):
+            for trigger in (
+                'button:has-text("Sign in")',
+                'button:has-text("Log in")',
+                'button:has-text("Login")',
+                'a:has-text("Sign in")',
+                'a:has-text("Log in")',
+            ):
+                trig_loc = page.locator(trigger).first
+                if await trig_loc.count() and await trig_loc.is_visible():
+                    await trig_loc.click()
+                    if hasattr(page, "wait_for_timeout"):
+                        await page.wait_for_timeout(300)
+                    break
+
         if credential.username:
             await self._fill_first(
                 page,
@@ -499,6 +533,67 @@ class BrowserExecutionWorker:
                 return
         raise ValueError(f"No visible {field_name} input was found on the login form.")
 
+    @staticmethod
+    async def _extract_storage_token(page) -> str | None:
+        if not hasattr(page, "evaluate"):
+            return None
+        try:
+            token = await page.evaluate(
+                """
+                () => {
+                    const keys = ['token', 'access_token', 'authToken', 'jwt', 'id_token', 'auth_token'];
+                    for (const store of [window.localStorage, window.sessionStorage]) {
+                        if (!store) continue;
+                        for (const k of keys) {
+                            const val = store.getItem(k);
+                            if (val && val.length > 10) return val;
+                        }
+                        for (let i = 0; i < store.length; i++) {
+                            const key = store.key(i) || '';
+                            if (key.includes('auth-token') || key.includes('access_token')) {
+                                const raw = store.getItem(key);
+                                if (!raw) continue;
+                                try {
+                                    const parsed = JSON.parse(raw);
+                                    if (parsed?.access_token) return parsed.access_token;
+                                } catch {}
+                                if (raw.length > 10) return raw;
+                            }
+                        }
+                    }
+                    return null;
+                }
+                """
+            )
+            return str(token) if token else None
+        except Exception:
+            return None
+
+    @staticmethod
+    async def _select_smart(locator, value: str | None) -> None:
+        if value is not None:
+            try:
+                await locator.select_option(value)
+                return
+            except Exception:
+                try:
+                    await locator.select_option(label=value)
+                    return
+                except Exception:
+                    pass
+        if hasattr(locator, "evaluate"):
+            first_opt = await locator.evaluate(
+                """el => {
+                    const opts = Array.from(el.options || []);
+                    const valid = opts.find(o => !o.disabled && o.value !== '');
+                    return valid ? valid.value : (opts[0]?.value ?? null);
+                }"""
+            )
+            if first_opt is not None:
+                await locator.select_option(first_opt)
+                return
+        raise ValueError("Select step is missing a matching option value.")
+
     async def _execute_step(
         self,
         page,
@@ -517,6 +612,11 @@ class BrowserExecutionWorker:
         if not step.selector:
             raise ValueError(f"{step.operation.value} step is missing a selector.")
         locator = page.locator(step.selector).first
+        if hasattr(locator, "scroll_into_view_if_needed"):
+            try:
+                await locator.scroll_into_view_if_needed(timeout=self.action_timeout_ms)
+            except Exception:
+                pass
 
         if step.operation == ScenarioAction.FILL:
             value = step.value
@@ -526,15 +626,27 @@ class BrowserExecutionWorker:
                 value = credential.password
             elif step.credential_field == CredentialField.TOKEN and credential:
                 value = credential.token
+
+            tag_name = "input"
+            if hasattr(locator, "evaluate"):
+                try:
+                    tag_name = await locator.evaluate("el => el.tagName.toLowerCase()")
+                except Exception:
+                    tag_name = "input"
+
+            if tag_name == "select":
+                await self._select_smart(locator, value)
+                return
+
             if value is None:
                 raise ValueError("The required credential or input value is unavailable.")
             await locator.fill(value)
         elif step.operation == ScenarioAction.CLICK:
+            if hasattr(locator, "wait_for"):
+                await locator.wait_for(state="visible", timeout=self.action_timeout_ms)
             await locator.click()
         elif step.operation == ScenarioAction.SELECT:
-            if step.value is None:
-                raise ValueError("Select step is missing its option value.")
-            await locator.select_option(step.value)
+            await self._select_smart(locator, step.value)
         elif step.operation == ScenarioAction.ASSERT_VISIBLE:
             if not await locator.is_visible():
                 raise AssertionError(f"Expected element to be visible: {step.selector}")

@@ -1,0 +1,4 @@
+{$KAKAROT_DOMAIN:localhost} {
+	encode gzip
+	reverse_proxy kakarot-api:8000
+}

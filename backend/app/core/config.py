@@ -54,6 +54,11 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173"
     )
     
+    # Security & Encryption
+    APP_API_KEY: str | None = None
+    KAKAROT_SECRET_KEY: str | None = None
+    BLOCK_PRIVATE_NETWORK_TARGETS: bool | None = None
+
     # Database
     DATABASE_PATH: str = "data/kakarot.db"
     

@@ -4,6 +4,8 @@ import json
 
 import aiosqlite
 
+from app.campaigns.secrets_crypto import decrypt_secrets, encrypt_secrets
+
 
 class CampaignConflictError(ValueError):
     """Raised when a campaign cannot transition from its current status."""
@@ -27,6 +29,38 @@ class CampaignRepository:
 
     def _connect(self) -> aiosqlite.Connection:
         return aiosqlite.connect(self.database_path, timeout=self.timeout)
+
+    async def save_secrets(
+        self,
+        campaign_id: str,
+        accounts: list[dict],
+    ) -> None:
+        now = self._timestamp()
+        encrypted_payload = encrypt_secrets(accounts, self.database_path)
+        async with self._connect() as db:
+            await db.execute("PRAGMA foreign_keys=ON")
+            await db.execute(
+                """
+                INSERT INTO campaign_secrets (campaign_id, secrets_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(campaign_id) DO UPDATE SET
+                    secrets_json = excluded.secrets_json,
+                    updated_at = excluded.updated_at
+                """,
+                (campaign_id, encrypted_payload, now),
+            )
+            await db.commit()
+
+    async def get_secrets(self, campaign_id: str) -> list[dict]:
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT secrets_json FROM campaign_secrets WHERE campaign_id = ?",
+                (campaign_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if row is None:
+            return []
+        return decrypt_secrets(row[0], self.database_path)
 
     async def create(
         self,
@@ -82,6 +116,7 @@ class CampaignRepository:
 
     async def delete(self, campaign_id: str) -> bool:
         async with self._connect() as db:
+            await db.execute("PRAGMA foreign_keys=ON")
             cursor = await db.execute(
                 "DELETE FROM campaigns WHERE id = ?",
                 (campaign_id,),

@@ -1,9 +1,110 @@
+import ipaddress
+import socket
 from urllib.parse import urlparse
 
 from app.agents.schemas.execution import SafetyCheckResult
 from app.agents.schemas.planning import WorkloadModel
 from app.agents.schemas.scenarios import Scenario
 from app.agents.schemas.target import Target, TargetEnvironment
+from app.core.config import settings
+
+
+_METADATA_HOSTNAMES = {
+    "169.254.169.254",
+    "metadata.google.internal",
+    "metadata",
+    "metadata.azure.internal",
+}
+
+_LOCAL_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+}
+
+
+def should_block_private_networks() -> bool:
+    """Return True when private/loopback target IPs should be blocked (default in production)."""
+    if settings.BLOCK_PRIVATE_NETWORK_TARGETS is not None:
+        return settings.BLOCK_PRIVATE_NETWORK_TARGETS
+    return settings.APP_ENV.strip().lower() == "production"
+
+
+def _is_disallowed_ip(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    block_private_networks: bool,
+) -> bool:
+    # Always block cloud metadata & link-local addresses in every environment.
+    if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+        return True
+    if block_private_networks and (
+        ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_reserved
+    ):
+        return True
+    return False
+
+
+def is_public_routable_url(
+    url: str,
+    block_private_networks: bool | None = None,
+) -> tuple[bool, str | None]:
+    """
+    Validate that url does not point to cloud metadata endpoints or (when
+    block_private_networks is enabled) loopback/private/internal addresses.
+    """
+    try:
+        parsed = urlparse(url)
+    except (ValueError, TypeError):
+        return False, "Malformed URL"
+
+    hostname = (parsed.hostname or "").lower().rstrip(".")
+    if not hostname:
+        return False, "URL is missing a hostname"
+
+    if hostname in _METADATA_HOSTNAMES:
+        return False, f"Cloud metadata host '{hostname}' is forbidden"
+
+    block_private = (
+        should_block_private_networks()
+        if block_private_networks is None
+        else block_private_networks
+    )
+
+    if block_private and (
+        hostname in _LOCAL_HOSTNAMES
+        or hostname.endswith((".local", ".internal", ".localhost"))
+    ):
+        return False, f"Internal/loopback host '{hostname}' is blocked in production"
+
+    try:
+        literal_ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        literal_ip = None
+
+    if literal_ip is not None:
+        if _is_disallowed_ip(literal_ip, block_private):
+            return False, f"Target IP '{hostname}' is not permitted"
+        return True, None
+
+    if block_private:
+        try:
+            infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+        except OSError:
+            infos = []
+        for info in infos:
+            addr = info[4][0]
+            try:
+                resolved_ip = ipaddress.ip_address(addr.split("%", 1)[0])
+            except ValueError:
+                continue
+            if _is_disallowed_ip(resolved_ip, block_private):
+                return (
+                    False,
+                    f"Host '{hostname}' resolves to non-public IP '{resolved_ip}'",
+                )
+
+    return True, None
 
 
 def is_url_in_allowed_domains(
@@ -11,7 +112,7 @@ def is_url_in_allowed_domains(
     allowed_domains: list[str] | set[str],
     allow_ws: bool = False,
 ) -> bool:
-    """Return True if url uses a permitted scheme and belongs to allowed_domains."""
+    """Return True if url uses a permitted scheme, passes SSRF checks, and belongs to allowed_domains."""
     if not url or not allowed_domains:
         return False
 
@@ -29,6 +130,10 @@ def is_url_in_allowed_domains(
 
     hostname = (parsed.hostname or "").lower().rstrip(".")
     if not hostname:
+        return False
+
+    routable, _ = is_public_routable_url(url)
+    if not routable:
         return False
 
     normalized_domains = {
@@ -80,7 +185,12 @@ def evaluate_campaign_safety(
     else:
         checks.append(f"Environment permitted: {target.environment.value}")
 
-    if not is_url_in_allowed_domains(
+    routable, ssrf_reason = is_public_routable_url(str(target.target_url))
+    if not routable:
+        violations.append(
+            f"Target URL blocked by SSRF protection: {ssrf_reason}"
+        )
+    elif not is_url_in_allowed_domains(
         str(target.target_url),
         target.allowed_domains,
         allow_ws=False,
@@ -89,7 +199,7 @@ def evaluate_campaign_safety(
             f"Target URL '{target.target_url}' is outside allowed_domains"
         )
     else:
-        checks.append("Target URL matches allowed_domains")
+        checks.append("Target URL matches allowed_domains and SSRF guardrails")
 
     if workload_data is not None:
         try:

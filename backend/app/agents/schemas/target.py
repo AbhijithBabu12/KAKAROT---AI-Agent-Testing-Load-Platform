@@ -1,4 +1,5 @@
 from enum import Enum
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -14,6 +15,11 @@ class TargetEnvironment(str, Enum):
     DEVELOPMENT = "development"
     STAGING = "staging"
     PRODUCTION = "production"
+
+
+class LoadProfile(str, Enum):
+    STEP_RAMP = "step_ramp"
+    STEADY = "steady"
 
 
 class Target(BaseModel):
@@ -34,6 +40,11 @@ class Target(BaseModel):
     openapi_url: HttpUrl | None = Field(
         default=None,
         description="Optional OpenAPI/Swagger specification URL",
+    )
+
+    postman_collection: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional Postman Collection v2.0/v2.1 JSON payload to seed API discovery",
     )
 
     environment: TargetEnvironment = Field(
@@ -62,17 +73,22 @@ class Target(BaseModel):
         description="References to credentials stored securely (not raw secrets)",
     )
 
-    # Safety limits
+    # Safety & capacity probing limits
+    load_profile: LoadProfile = Field(
+        default=LoadProfile.STEP_RAMP,
+        description="step_ramp probes increasing concurrency levels to find capacity limits",
+    )
+
     max_virtual_users: int = Field(
         default=5,
         ge=1,
-        le=100,
+        le=500,
     )
 
     max_requests_per_second: int = Field(
         default=5,
         ge=1,
-        le=50,
+        le=200,
     )
 
     max_duration_seconds: int = Field(

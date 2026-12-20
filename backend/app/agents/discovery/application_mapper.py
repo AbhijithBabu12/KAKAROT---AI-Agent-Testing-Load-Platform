@@ -125,12 +125,22 @@ class ApplicationMapper:
                         else None
                     )
                     field_details = [
+                        f"tag={field.get('tag') or 'input'}",
                         f"type={field.get('type') or 'text'}",
                         f"name={field.get('name') or ''}",
                         f"label={field.get('label') or ''}",
                         f"placeholder={field.get('placeholder') or ''}",
                         f"aria_label={field.get('aria_label') or ''}",
                     ]
+                    options = field.get("options") or []
+                    if options:
+                        opt_labels = [
+                            str(o.get("value") or o.get("text") or "").strip()
+                            for o in options
+                            if isinstance(o, dict) and (o.get("value") or o.get("text"))
+                        ]
+                        if opt_labels:
+                            field_details.append(f"options={opt_labels[:8]}")
                     if selector:
                         field_details.append(f"selector={selector}")
                     elements.append("Form field: " + ", ".join(field_details))

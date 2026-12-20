@@ -87,13 +87,14 @@ class LLMGateway:
         request_start: float,
         provider_attempts: int,
         failed_attempts: int,
+        fallback_used: bool = False,
     ) -> None:
         await self.request_metrics.record_request(
             success=False,
             provider_attempts=provider_attempts,
             failed_attempts=failed_attempts,
             latency_ms=(time.perf_counter() - request_start) * 1000,
-            fallback_used=False,
+            fallback_used=fallback_used,
         )
 
     async def _generate_with_retry(
@@ -182,6 +183,7 @@ class LLMGateway:
                     provider=provider_name,
                     latency_ms=attempt_latency,
                     success=False,
+                    fallback=fallback,
                 )
 
                 raise ProviderAttemptError(
@@ -261,6 +263,12 @@ class LLMGateway:
                 continue
 
             try:
+                if (
+                    not explicit_provider
+                    and provider_name != self.default_provider
+                ):
+                    fallback_used = True
+
                 response, provider_attempts = await self._generate_with_retry(
                     provider_name,
                     provider,
@@ -302,10 +310,16 @@ class LLMGateway:
 
                 exc = attempt_exc.original_error
 
-                # Non-retryable errors must not trigger fallback.
-                if not isinstance(
+                # Authentication, setup, and output-validation errors are
+                # request-wide. Other provider errors may be specific to the
+                # selected API/model and should fall through to the next one.
+                if isinstance(
                     exc,
-                    (LLMRateLimitError, LLMTemporaryError),
+                    (
+                        LLMAuthenticationError,
+                        LLMConfigurationError,
+                        LLMStructuredOutputError,
+                    ),
                 ):
                     await self.health_monitor.release_probe(
                         provider_name
@@ -314,29 +328,27 @@ class LLMGateway:
                         request_start,
                         total_provider_attempts,
                         total_failed_attempts,
+                        fallback_used,
                     )
                     raise exc
 
-                await self.health_monitor.record_failure(
-                    provider_name
-                )
-
+                await self.health_monitor.record_failure(provider_name)
                 last_error = exc
-
-                logger.error(
-                    "Provider %s failed: %s",
+                logger.warning(
+                    "Provider %s failed with %s (HTTP %s); "
+                    "trying next configured provider",
                     provider_name,
-                    exc,
+                    type(exc).__name__,
+                    getattr(exc, "status_code", None) or "n/a",
                 )
-
                 if explicit_provider:
                     await self._record_failed_request(
                         request_start,
                         total_provider_attempts,
                         total_failed_attempts,
+                        fallback_used,
                     )
                     raise exc
-
                 continue
 
             except LLMProviderError:
@@ -345,6 +357,7 @@ class LLMGateway:
                     request_start,
                     total_provider_attempts,
                     total_failed_attempts,
+                    fallback_used,
                 )
                 raise
 
@@ -358,6 +371,7 @@ class LLMGateway:
                     request_start,
                     total_provider_attempts,
                     total_failed_attempts,
+                    fallback_used,
                 )
                 raise
 
@@ -365,6 +379,7 @@ class LLMGateway:
             request_start,
             total_provider_attempts,
             total_failed_attempts,
+            fallback_used,
         )
 
         if last_error:
