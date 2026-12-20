@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
+from app.api.dependencies import AuthenticatedUser, get_current_user
 from app.campaigns.schemas import (
     CampaignApprovalRequest,
     CampaignCreate,
@@ -11,6 +12,10 @@ from app.campaigns.service import CampaignService
 from app.core.config import settings
 
 router = APIRouter()
+
+
+def _owner_scope(user: AuthenticatedUser) -> str | None:
+    return None if user.is_admin else user.user_id
 
 
 def get_campaign_service(request: Request) -> CampaignService:
@@ -37,27 +42,34 @@ def get_campaign_service(request: Request) -> CampaignService:
 async def create_campaign(
     payload: CampaignCreate,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     return await service.create_campaign(
         name=payload.name,
         target=payload.target,
         test_accounts=payload.test_accounts,
+        owner_id=_owner_scope(current_user),
     )
 
 
 @router.get("")
 async def list_campaigns(
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    return await service.list_campaigns()
+    return await service.list_campaigns(owner_id=_owner_scope(current_user))
 
 
 @router.get("/{campaign_id}")
 async def get_campaign(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    campaign = await service.get_campaign(campaign_id)
+    campaign = await service.get_campaign(
+        campaign_id,
+        owner_id=_owner_scope(current_user),
+    )
     if campaign is None:
         raise HTTPException(status_code=404, detail="Campaign not found.")
     return campaign
@@ -67,9 +79,13 @@ async def get_campaign(
 async def delete_campaign(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     try:
-        result = await service.delete_campaign(campaign_id)
+        result = await service.delete_campaign(
+            campaign_id,
+            owner_id=_owner_scope(current_user),
+        )
     except CampaignConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -82,8 +98,12 @@ async def delete_campaign(
 async def get_campaign_plan(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    plan = await service.get_campaign_plan(campaign_id)
+    plan = await service.get_campaign_plan(
+        campaign_id,
+        owner_id=_owner_scope(current_user),
+    )
     if plan is None:
         raise HTTPException(status_code=404, detail="Campaign not found.")
     return plan
@@ -93,8 +113,12 @@ async def get_campaign_plan(
 async def get_campaign_results(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    results = await service.get_campaign_results(campaign_id)
+    results = await service.get_campaign_results(
+        campaign_id,
+        owner_id=_owner_scope(current_user),
+    )
     if results is None:
         raise HTTPException(status_code=404, detail="Campaign not found.")
     return results
@@ -104,8 +128,12 @@ async def get_campaign_results(
 async def get_campaign_report(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    report = await service.get_campaign_report(campaign_id)
+    report = await service.get_campaign_report(
+        campaign_id,
+        owner_id=_owner_scope(current_user),
+    )
     if report is None:
         raise HTTPException(status_code=404, detail="Campaign not found.")
     return report
@@ -115,9 +143,13 @@ async def get_campaign_report(
 async def start_discovery(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     try:
-        result = await service.start_discovery(campaign_id)
+        result = await service.start_discovery(
+            campaign_id,
+            owner_id=_owner_scope(current_user),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -130,9 +162,13 @@ async def start_discovery(
 async def retry_campaign(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     try:
-        result = await service.retry_campaign(campaign_id)
+        result = await service.retry_campaign(
+            campaign_id,
+            owner_id=_owner_scope(current_user),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -145,9 +181,13 @@ async def retry_campaign(
 async def cancel_campaign(
     campaign_id: str,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     try:
-        result = await service.cancel_campaign(campaign_id)
+        result = await service.cancel_campaign(
+            campaign_id,
+            owner_id=_owner_scope(current_user),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
 
@@ -161,12 +201,14 @@ async def approve_campaign(
     campaign_id: str,
     payload: CampaignApprovalRequest,
     service: CampaignService = Depends(get_campaign_service),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     try:
         result = await service.approve_campaign(
             campaign_id=campaign_id,
             approved=payload.approved,
             feedback=payload.feedback,
+            owner_id=_owner_scope(current_user),
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

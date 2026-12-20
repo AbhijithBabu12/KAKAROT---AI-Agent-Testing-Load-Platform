@@ -1,3 +1,4 @@
+import { supabase } from "../lib/supabase";
 import type {
   CampaignPlanResponse,
   CampaignRecord,
@@ -40,10 +41,17 @@ export class ApiError extends Error {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const apiKey = getStoredApiKey();
+  let bearerToken: string | null = null;
+  if (supabase) {
+    const { data } = await supabase.auth.getSession();
+    bearerToken = data.session?.access_token ?? null;
+  }
+  const apiKey = bearerToken ? "" : getStoredApiKey();
+
   const response = await fetch(`${API_BASE}${path}`, {
     headers: {
       "Content-Type": "application/json",
+      ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
       ...(apiKey ? { "X-Kakarot-Key": apiKey } : {}),
       ...(init?.headers ?? {}),
     },
@@ -70,9 +78,12 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const kakarotApi = {
   health: () =>
-    requestJson<{ status: string; application: string; environment: string }>(
-      "/api/v1/health"
-    ),
+    requestJson<{
+      status: string;
+      application: string;
+      environment: string;
+      auth_mode?: "supabase" | "api_key" | "open";
+    }>("/api/v1/health"),
 
   observability: () =>
     requestJson<LLMObservabilityResponse>("/api/v1/llm/providers/observability"),

@@ -26,6 +26,7 @@ class CampaignDatabase:
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     target TEXT NOT NULL,
+                    owner_id TEXT,
                     status TEXT NOT NULL DEFAULT 'created',
                     current_stage TEXT NOT NULL DEFAULT 'created',
                     retry_count INTEGER NOT NULL DEFAULT 0,
@@ -56,6 +57,11 @@ class CampaignDatabase:
                     "ALTER TABLE campaigns ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0"
                 )
 
+            if "owner_id" not in columns:
+                await db.execute(
+                    "ALTER TABLE campaigns ADD COLUMN owner_id TEXT"
+                )
+
             await db.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_campaigns_created_at
@@ -67,6 +73,13 @@ class CampaignDatabase:
                 """
                 CREATE INDEX IF NOT EXISTS idx_campaigns_status
                 ON campaigns(status)
+                """
+            )
+
+            await db.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_campaigns_owner_id
+                ON campaigns(owner_id)
                 """
             )
 

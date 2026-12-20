@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from app.agents.core.graph import build_kakarot_graph
-from app.api.dependencies import require_api_key
+from app.api.dependencies import get_current_user
 from app.api.routes import campaigns, health, llm, providers
 from app.campaigns.database import CampaignDatabase
 from app.campaigns.repository import CampaignRepository
@@ -206,21 +206,21 @@ app.include_router(
     llm.router,
     prefix="/api/v1/llm",
     tags=["LLM"],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(get_current_user)],
 )
 
 app.include_router(
     providers.router,
     prefix="/api/v1/llm/providers",
     tags=["LLM Providers"],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(get_current_user)],
 )
 
 app.include_router(
     campaigns.router,
     prefix="/api/v1/campaigns",
     tags=["Campaigns"],
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(get_current_user)],
 )
 
 

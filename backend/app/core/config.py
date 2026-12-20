@@ -54,8 +54,11 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173"
     )
     
-    # Security & Encryption
+    # Security, Auth & Encryption
     APP_API_KEY: str | None = None
+    SUPABASE_URL: str | None = None
+    SUPABASE_JWT_SECRET: str | None = None
+    MAX_ACTIVE_CAMPAIGNS_PER_USER: int = 2
     KAKAROT_SECRET_KEY: str | None = None
     BLOCK_PRIVATE_NETWORK_TARGETS: bool | None = None
 

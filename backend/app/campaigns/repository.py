@@ -67,6 +67,7 @@ class CampaignRepository:
         campaign_id: str,
         name: str,
         target: dict,
+        owner_id: str | None = None,
     ) -> dict:
         now = self._timestamp()
 
@@ -77,18 +78,20 @@ class CampaignRepository:
                     id,
                     name,
                     target,
+                    owner_id,
                     status,
                     current_stage,
                     retry_count,
                     created_at,
                     updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     campaign_id,
                     name,
                     json.dumps(target),
+                    owner_id,
                     "created",
                     "created",
                     0,
@@ -230,18 +233,49 @@ class CampaignRepository:
 
         return await self.get(campaign_id)
 
-    async def list_all(self) -> list[dict]:
+    async def list_all(self, owner_id: str | None = None) -> list[dict]:
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute(
-                """
-                SELECT * FROM campaigns
-                ORDER BY created_at DESC
-                """
-            ) as cursor:
-                rows = await cursor.fetchall()
+            if owner_id is not None:
+                async with db.execute(
+                    """
+                    SELECT * FROM campaigns
+                    WHERE owner_id = ?
+                    ORDER BY created_at DESC
+                    """,
+                    (owner_id,),
+                ) as cursor:
+                    rows = await cursor.fetchall()
+            else:
+                async with db.execute(
+                    """
+                    SELECT * FROM campaigns
+                    ORDER BY created_at DESC
+                    """
+                ) as cursor:
+                    rows = await cursor.fetchall()
 
         return [self._serialize_row(row) for row in rows]
+
+    async def count_active_by_owner(
+        self,
+        owner_id: str,
+        statuses: Sequence[str],
+    ) -> int:
+        if not statuses:
+            return 0
+
+        placeholders = ", ".join("?" for _ in statuses)
+        async with self._connect() as db:
+            async with db.execute(
+                f"""
+                SELECT COUNT(*) FROM campaigns
+                WHERE owner_id = ? AND status IN ({placeholders})
+                """,
+                (owner_id, *statuses),
+            ) as cursor:
+                row = await cursor.fetchone()
+        return int(row[0]) if row else 0
 
     async def list_by_statuses(self, statuses: Sequence[str]) -> list[dict]:
         if not statuses:

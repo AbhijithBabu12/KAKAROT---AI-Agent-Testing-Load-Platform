@@ -7,6 +7,7 @@ from langgraph.types import Command
 from app.agents.schemas.target import Target
 from app.campaigns.repository import CampaignConflictError
 from app.campaigns.schemas import TestAccountInput
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -30,15 +31,50 @@ class CampaignService:
         discovery_timeout_seconds: float = 300.0,
         campaign_locks: dict[str, asyncio.Lock] | None = None,
         execution_enabled: bool = False,
+        max_active_campaigns_per_user: int | None = None,
     ):
         self.repository = repository
         self.graph = graph
         self.task_manager = task_manager
         self.discovery_timeout_seconds = discovery_timeout_seconds
         self.execution_enabled = execution_enabled
+        self.max_active_campaigns_per_user = (
+            settings.MAX_ACTIVE_CAMPAIGNS_PER_USER
+            if max_active_campaigns_per_user is None
+            else max_active_campaigns_per_user
+        )
         self._campaign_locks = (
             campaign_locks if campaign_locks is not None else {}
         )
+
+    async def _get_owned_campaign(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ) -> dict | None:
+        campaign = await self.repository.get(campaign_id)
+        if campaign is None:
+            return None
+        if owner_id is not None and campaign.get("owner_id") != owner_id:
+            return None
+        return campaign
+
+    async def _enforce_user_quota(self, owner_id: str | None) -> None:
+        if (
+            owner_id is None
+            or self.max_active_campaigns_per_user <= 0
+            or not hasattr(self.repository, "count_active_by_owner")
+        ):
+            return
+        active = await self.repository.count_active_by_owner(
+            owner_id,
+            ACTIVE_CAMPAIGN_STATUSES,
+        )
+        if active >= self.max_active_campaigns_per_user:
+            raise CampaignConflictError(
+                f"Active campaign limit reached ({active}/{self.max_active_campaigns_per_user}). "
+                "Wait for an active run to finish or cancel it first."
+            )
 
     def _get_lock(self, campaign_id: str) -> asyncio.Lock:
         lock = self._campaign_locks.get(campaign_id)
@@ -199,6 +235,7 @@ class CampaignService:
         name: str,
         target: Target,
         test_accounts: list[TestAccountInput] | None = None,
+        owner_id: str | None = None,
     ):
         campaign_id = str(uuid4())
         target_payload = target.model_dump(mode="json")
@@ -214,21 +251,37 @@ class CampaignService:
                 refs.setdefault(acc["role"].strip(), f"vault:{acc['role'].strip()}")
             target_payload["credential_refs"] = refs
 
-        created = await self.repository.create(
-            campaign_id=campaign_id,
-            name=name,
-            target=target_payload,
-        )
+        if owner_id is not None:
+            created = await self.repository.create(
+                campaign_id=campaign_id,
+                name=name,
+                target=target_payload,
+                owner_id=owner_id,
+            )
+        else:
+            created = await self.repository.create(
+                campaign_id=campaign_id,
+                name=name,
+                target=target_payload,
+            )
         if accounts_payload and hasattr(self.repository, "save_secrets"):
             await self.repository.save_secrets(campaign_id, accounts_payload)
         return created
 
-    async def get_campaign(self, campaign_id: str):
-        return await self.repository.get(campaign_id)
+    async def get_campaign(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
+        return await self._get_owned_campaign(campaign_id, owner_id=owner_id)
 
-    async def delete_campaign(self, campaign_id: str):
+    async def delete_campaign(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         async with self._get_lock(campaign_id):
-            campaign = await self.repository.get(campaign_id)
+            campaign = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
             if campaign is None:
                 return None
             if campaign["status"] in ACTIVE_CAMPAIGN_STATUSES or self.task_manager.is_running(
@@ -245,9 +298,13 @@ class CampaignService:
             self._campaign_locks.pop(campaign_id, None)
             return {"campaign_id": campaign_id, "deleted": True}
 
-    async def get_campaign_plan(self, campaign_id: str):
+    async def get_campaign_plan(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         """Return campaign metadata plus discovered ApplicationMap and generated test plan."""
-        campaign = await self.repository.get(campaign_id)
+        campaign = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
         if campaign is None:
             return None
 
@@ -265,9 +322,13 @@ class CampaignService:
             "stage_status": values.get("stage_status", {}),
         }
 
-    async def get_campaign_results(self, campaign_id: str):
+    async def get_campaign_results(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         """Return safety, execution, validation, and analysis state for a campaign."""
-        campaign = await self.repository.get(campaign_id)
+        campaign = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
         if campaign is None:
             return None
 
@@ -283,9 +344,13 @@ class CampaignService:
             "stage_status": values.get("stage_status", {}),
         }
 
-    async def get_campaign_report(self, campaign_id: str):
+    async def get_campaign_report(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         """Return the campaign validation summary and final generated report."""
-        campaign = await self.repository.get(campaign_id)
+        campaign = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
         if campaign is None:
             return None
 
@@ -299,11 +364,23 @@ class CampaignService:
             "stage_status": values.get("stage_status", {}),
         }
 
-    async def list_campaigns(self):
+    async def list_campaigns(self, owner_id: str | None = None):
+        if owner_id is not None:
+            return await self.repository.list_all(owner_id=owner_id)
         return await self.repository.list_all()
 
-    async def start_discovery(self, campaign_id: str):
+    async def start_discovery(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         async with self._get_lock(campaign_id):
+            existing = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
+            if existing is None:
+                return None
+
+            await self._enforce_user_quota(owner_id)
+
             claimed = await self.repository.transition_status(
                 campaign_id=campaign_id,
                 expected_statuses=("created",),
@@ -336,12 +413,18 @@ class CampaignService:
             "message": "Campaign discovery started.",
         }
 
-    async def retry_campaign(self, campaign_id: str):
+    async def retry_campaign(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         """Retry a failed or interrupted campaign from its last safe checkpoint."""
         async with self._get_lock(campaign_id):
-            existing = await self.repository.get(campaign_id)
+            existing = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
             if existing is None:
                 return None
+
+            await self._enforce_user_quota(owner_id)
 
             previous_status = existing["status"]
             previous_stage = existing["current_stage"]
@@ -394,9 +477,13 @@ class CampaignService:
             "message": "Campaign recovery started.",
         }
 
-    async def cancel_campaign(self, campaign_id: str):
+    async def cancel_campaign(
+        self,
+        campaign_id: str,
+        owner_id: str | None = None,
+    ):
         """Cancel an active campaign task or mark an active campaign interrupted."""
-        existing = await self.repository.get(campaign_id)
+        existing = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
         if existing is None:
             return None
 
@@ -628,8 +715,16 @@ class CampaignService:
         campaign_id: str,
         approved: bool,
         feedback: str | None = None,
+        owner_id: str | None = None,
     ):
         async with self._get_lock(campaign_id):
+            existing = await self._get_owned_campaign(campaign_id, owner_id=owner_id)
+            if existing is None:
+                return None
+
+            if approved:
+                await self._enforce_user_quota(owner_id)
+
             if self.execution_enabled and approved:
                 claimed = await self.repository.transition_status(
                     campaign_id=campaign_id,

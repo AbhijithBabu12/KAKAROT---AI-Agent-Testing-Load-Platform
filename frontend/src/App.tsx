@@ -1,4 +1,5 @@
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import type { Session } from "@supabase/supabase-js";
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +8,7 @@ import {
   Gauge,
   KeyRound,
   Layers,
+  LogOut,
   RefreshCw,
   Search,
   ServerCrash,
@@ -22,6 +24,7 @@ import {
   useState,
 } from "react";
 import { ApiError, kakarotApi, setStoredApiKey } from "./api/client";
+import { AuthGate } from "./components/AuthGate";
 import { CampaignDetail } from "./components/CampaignDetail";
 import { CreateCampaignForm } from "./components/CreateCampaignForm";
 import { GatewayObservabilityPanel } from "./components/GatewayObservabilityPanel";
@@ -31,6 +34,7 @@ import { MagicBento } from "./components/effects/MagicBento";
 import { ExpandableCard } from "./components/motion/ExpandableCard";
 import { PulseConfirmButton } from "./components/motion/PulseConfirmButton";
 import { RubberBandRefresh } from "./components/motion/RubberBandRefresh";
+import { isSupabaseEnabled, supabase } from "./lib/supabase";
 import type {
   CampaignRecord,
   LLMObservabilityResponse,
@@ -123,12 +127,37 @@ export function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseEnabled);
   const [filter, setFilter] = useState<CampaignFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSession(data.session);
+      setAuthReady(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setAuthReady(true);
+      if (!nextSession) {
+        setCampaigns([]);
+        setObservability(null);
+      }
+    });
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
   const loadDashboard = useCallback(async (silent = false) => {
+    if (isSupabaseEnabled && !session) return;
     if (!silent) setIsRefreshing(true);
     try {
       const [list, obs] = await Promise.all([
@@ -153,11 +182,13 @@ export function App() {
       if (!silent) setIsRefreshing(false);
       setHasLoadedOnce(true);
     }
-  }, []);
+  }, [session]);
 
   useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
+    if (authReady && (!isSupabaseEnabled || session)) {
+      void loadDashboard();
+    }
+  }, [authReady, session, loadDashboard]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -273,6 +304,37 @@ export function App() {
     },
   ];
 
+  const handleSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setStoredApiKey("");
+  };
+
+  if (isSupabaseEnabled && !authReady) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <>
+          <KakarotBackdrop />
+          <div className="relative z-10 flex min-h-screen items-center justify-center text-xs text-[var(--color-muted)]">
+            Restoring Kakarot session...
+          </div>
+        </>
+      </MotionConfig>
+    );
+  }
+
+  if (isSupabaseEnabled && !session) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <>
+          <KakarotBackdrop />
+          <AuthGate />
+        </>
+      </MotionConfig>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <>
@@ -320,6 +382,12 @@ export function App() {
                 )}
               </AnimatePresence>
 
+              {session?.user?.email && (
+                <span className="hidden rounded-full border border-[var(--color-rule)] bg-[var(--color-paper-2)] px-3 py-1.5 text-xs text-[var(--color-ink-2)] sm:inline-block">
+                  {session.user.email}
+                </span>
+              )}
+
               <PulseConfirmButton
                 label="Refresh"
                 icon={<RefreshCw className="h-4 w-4" />}
@@ -327,6 +395,15 @@ export function App() {
                 variant="neutral"
                 onConfirm={loadDashboard}
               />
+
+              {session && (
+                <PulseConfirmButton
+                  label="Sign out"
+                  icon={<LogOut className="h-4 w-4" />}
+                  variant="ghost"
+                  onConfirm={handleSignOut}
+                />
+              )}
             </div>
           </header>
 
@@ -343,13 +420,15 @@ export function App() {
                   <ServerCrash className="h-4 w-4 shrink-0" />
                 )}
                 <span>
-                  {authRequired
-                    ? `${errorBanner} Enter your Kakarot backend API key (APP_API_KEY) to unlock this workspace.`
-                    : `${errorBanner} — Start the FastAPI server (uvicorn app.main:app --reload) and click Refresh.`}
+                  {authRequired && isSupabaseEnabled
+                    ? `${errorBanner} Verify SUPABASE_URL and SUPABASE_JWT_SECRET on the backend, or sign in again.`
+                    : authRequired
+                      ? `${errorBanner} Enter your Kakarot backend API key (APP_API_KEY) to unlock this workspace.`
+                      : `${errorBanner} — Start the FastAPI server (uvicorn app.main:app --reload) and click Refresh.`}
                 </span>
               </div>
 
-              {authRequired ? (
+              {authRequired && !isSupabaseEnabled ? (
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
