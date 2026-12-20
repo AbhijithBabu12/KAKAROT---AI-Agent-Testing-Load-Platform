@@ -1,189 +1,145 @@
 <p align="center">
-  <img src="assets/Kakarot%20Logo.png" alt="Kakarot logo" width="220">
+  <img src="assets/Kakarot%20Logo.png" alt="Kakarot logo" width="240">
+</p>
+
+<h1 align="center">Kakarot</h1>
+
+<p align="center">
+  <strong>Autonomous AI application testing, user-flow validation, and step-ramp capacity simulation platform</strong>
 </p>
 
 <p align="center">
-  <strong>AI-powered multi-agent application testing and load simulation platform</strong>
+  AI agents explore, plan, and diagnose · Deterministic Python executes, bounds, and validates
 </p>
 
-Kakarot combines LLM-driven application understanding and test planning with deterministic browser, HTTP, and WebSocket execution engines. Developers provide an authorized target URL, testing objective, credential references, and safety limits, and Kakarot explores the application, proposes grounded scenarios and user personas for human approval, executes controlled traffic, validates behavior, and produces a root-cause report.
+---
 
-> **Project status:** Active development. The backend campaign pipeline—LLM Gateway, Playwright + network + Postman discovery, grounded scenario & persona planning, human approval gate, deterministic safety checks, multi-engine execution with step-ramp capacity probing, validation, AI report generation, and SQLite checkpoint recovery—is implemented and covered by **127 automated backend tests**. The React dashboard is implemented with campaign management, concurrent-capacity reporting, PDF/JSON report exports, and observability views. No cloud deployment configuration is checked in yet; the deployment section below describes a first hosted setup. Staging validation and distributed multi-worker scale-out remain future work.
+## Why Kakarot Exists
 
-## Why Kakarot?
+Traditional load-testing tools generate raw HTTP traffic and measure response times, but they **do not understand what your application does**. They don't know how to sign in through a UI modal, select dropdown options, distinguish an invalid negative action from a valid checkout/bid, or explain in plain English *why* an endpoint broke at 60 concurrent users.
 
-Traditional load tools generate traffic and measure latency, but do not understand application workflows or validate domain behavior. Kakarot separates **intelligence** from **execution**:
+**Kakarot bridges intelligent functional QA and realistic load testing:**
 
-- **AI plans and interprets:** LLM agents map discovered UI/API surfaces into positive, negative, edge-case, and load scenarios, user personas, and root-cause summaries.
-- **Deterministic Python executes and validates:** Playwright, `httpx`, and `websockets` run repeatable, bounded traffic without calling an LLM on every click or request.
-- **Evidence-grounded & safe:** Scenarios without observed `ApplicationMap` evidence are rejected, production runs require explicit opt-in, and load never exceeds target VU/RPS/duration caps.
+1. **You provide only a target URL, objective, and safe traffic bounds** (plus optional test accounts, OpenAPI URL, or Postman collection).
+2. **AI agents explore and map your app**, discover pages, forms, APIs, and WebSockets, and propose realistic user personas and positive/negative/load scenarios.
+3. **You review and approve the test plan** before a single load request runs.
+4. **Deterministic engines execute safely** using Playwright browsers, `httpx` step-ramp concurrency workers, and `websockets`—never calling an LLM for every click or HTTP hit.
+5. **Kakarot pinpoints your real capacity limit** (how many concurrent users run smoothly vs. where latency or errors break) and generates a human-readable health report exportable as **PDF** or **JSON**.
 
-## Implemented features
+> **Project status:** Active production pilot. The full backend orchestration pipeline is covered by **132 automated backend tests**, and the React + TypeScript dashboard builds cleanly with Vite and runs on **Vercel + Oracle Cloud (Docker + Caddy HTTPS) + Supabase Auth**.
 
-### 1. Multi-Provider LLM Gateway & Structured Output
-- FastAPI backend with request ID tracing (`X-Request-ID`) and centralized logging.
-- Provider adapters for **Groq**, **OpenRouter**, **Cloudflare Workers AI**, and **Google Gemini**.
-- Automatic provider fallback (Groq first, then Gemini, OpenRouter, and Cloudflare by default), exponential backoff with jitter & `Retry-After` handling, and per-provider circuit breakers (`CLOSED` / `OPEN` / `HALF_OPEN`).
-- `LLMGateway.generate_structured(...)` with native JSON mode, JSON extraction, Pydantic schema validation, automatic repair retries, and `400` text-mode fallback.
-- Provider health, per-provider metrics, and logical request observability endpoints.
+---
 
-### 2. Autonomous Discovery & Application Mapping
-- Playwright-based `WebsiteExplorer` (`app/agents/discovery/`) constrained strictly to `Target.allowed_domains`, with optional authenticated sign-in during discovery (`login_credential`) and extraction of standalone SPA inputs and `<select>` option lists outside `<form>` tags.
-- Optional **Postman Collection (v2.0/v2.1)** import (`postman_parser.py`) to seed API discovery alongside browser `NetworkObserver` captures.
-- Extracts interactive DOM elements (pages, forms, buttons, headings, links) and captures XHR/fetch HTTP requests, responses, and WebSocket connections (`NetworkObserver`).
-- `ApplicationMapper` converts captured evidence into a structured `ApplicationMap` and deterministically rejects any LLM-invented endpoints, pages, or WebSockets.
+## Dashboard Preview
 
-### 3. Grounded Scenario & Persona Planning
-- `PlanningEngine` (`app/agents/planning/`) generates functional, positive, negative, edge-case, and load scenarios, behavioral `Persona` profiles, and `WorkflowDependency` graphs.
-- Enforces `ApplicationMap` evidence grounding (recording rejected hallucinations in `rejected_scenarios`), topologically orders scenarios by dependencies and priority, and caps `WorkloadModel` allocations within `Target` VU/RPS/duration limits.
-- Functional browser plans use explicit, schema-checked actions (`navigate`, `fill`, `click`, `select`, and assertions) with selectors grounded in discovered form controls and buttons.
+### 1. Launch New Testing Campaign (3-Step Setup)
+Configure a target URL, choose a load goal preset (`Quick Smoke`, `Capacity Probe`, `Heavy Stress`, or custom bounds up to 500 VUs / 200 RPS), enable step-ramp capacity discovery, add test login accounts with role isolation, or upload a Postman v2.0/v2.1 collection.
 
-### 4. Resilient Orchestration & Persistence (Milestone A)
-- LangGraph workflow (`discovery → planning → approval → safety → execution → validation → analysis`) persisted with `AsyncSqliteSaver` checkpoints and SQLite (`aiosqlite` in WAL mode) campaign metadata.
-- Background task management (`CampaignTaskManager`) with graceful shutdown and HTTP `202 Accepted` async endpoints for `/discover`, `/retry`, and approved `/approve` execution.
-- Atomic SQLite `BEGIN IMMEDIATE` Compare-And-Swap state transitions (`transition_status`) + per-campaign `asyncio.Lock` preventing concurrent duplicate starts or approvals (`409 Conflict`).
-- Timeout protection, `CancelledError` persistence (`interrupted`), `POST /retry` stage recovery, `POST /cancel`, and startup checkpoint reconciliation (`recover_interrupted_campaigns`).
+![Kakarot Campaign Launcher](assets/screenshot-launcher.png)
 
-### 5. Safety Gate & Multi-Engine Execution
-- Deterministic `evaluate_campaign_safety(...)` verifying `allowed_domains`, production opt-in (`allow_production`), `WorkloadModel` bounds, and scenario/WebSocket target URLs before execution.
-- `CredentialResolver` resolving direct test-account secrets stored in SQLite `campaign_secrets` (never stored in LangGraph checkpoints or returned by API responses) as well as `env:` references in memory only.
-- `ExecutionCoordinator` (`app/execution/`) combining:
-  - `BrowserExecutionWorker` (Playwright login with modal/drawer sign-in fallback, `<select>` auto-handling, `localStorage`/`sessionStorage` token extraction, isolated browser context per authenticated persona, and per-persona cookie extraction)
-  - `HttpLoadWorker` (concurrent `httpx` persona workers supporting `step_ramp` concurrency probing up to `500` VUs and `steady` load, per-persona bearer tokens/cookies, RPS pacing, and positive vs negative status checks)
-  - `WebSocketWorker` (`websockets` connectivity and message latency checks)
-- Aggregates `p50`/`p95`/`p99` latency, RPS, clean status/UI counts (`ui_ok` vs HTTP status codes), per-endpoint metrics, and `CapacityProfile` (safe concurrent users and breaking point) into `ExecutionSummary`.
+### 2. Autonomous Discovery & Grounded Test Plan
+Inspect the discovered pages, API routes, WebSockets, behavioral user personas, and evidence-grounded test scenarios before approving execution.
 
-### 6. Deterministic Validation & AI Reporting
-- `DeterministicValidator` (`app/analysis/validator.py`) checks execution coverage, HTTP `5xx` errors, overall error rate, functional vs negative/edge-case scenarios, per-endpoint `p95` latency SLOs, and WebSocket stability.
-- `ReportGenerator` (`app/analysis/reporter.py`) combines exact metrics and validation checks with structured LLM analysis (`CampaignReport`), clamps optimistic verdicts on critical failures, and falls back deterministically if LLM providers fail.
+![Kakarot App Map and Test Plan](assets/screenshot-plan.png)
 
-## Workflow lifecycle
+### 3. Plain-English AI Report, Capacity KPIs & PDF Export
+View at-a-glance health verdicts, safe concurrent user limits, response percentiles, validation gate statuses, and export directly to **PDF** or **JSON**.
 
-```text
-POST /campaigns
-      │
-      ▼
-POST /campaigns/{id}/discover  ──(202)──►  Discovery (Playwright + ApplicationMapper)
-                                                  │
-                                                  ▼
-                                           Planning (Scenarios + Personas + WorkloadModel)
-                                                  │
-                                                  ▼
-GET /campaigns/{id}/plan      ◄──────────  Human Approval Gate (awaiting_approval)
-      │
-      ▼
-POST /campaigns/{id}/approve   ──(202)──►  Safety Gate → Execution (Browser + HTTP + WS)
-                                                  │
-                                                  ▼
-                                           Validation → Analysis Report
-                                                  │
-                                                  ▼
-GET /campaigns/{id}/results   &   GET /campaigns/{id}/report
-```
+![Kakarot Validation and AI Report](assets/screenshot-report.png)
 
-## Tech stack
+### 4. Root Causes, Validation Gates & LLM Gateway Telemetry
+Drill into bottlenecks, root causes, deterministic pass/fail assertions, and live multi-provider LLM circuit-breaker health.
 
-- **Backend & API:** Python 3.12, FastAPI, Pydantic v2, HTTPX, WebSockets
-- **Agent Orchestration & Persistence:** LangGraph, `langgraph-checkpoint-sqlite`, `aiosqlite` (SQLite WAL)
-- **Browser Automation:** Playwright (Chromium)
-- **LLM Integrations:** Groq, OpenRouter, Cloudflare Workers AI, Google Gemini
-- **Testing:** `pytest`, `pytest-asyncio`
-- **Planned / Next:** First hosted deployment and staging validation, PostgreSQL, Redis Streams/Celery, distributed execution workers, Prometheus/Grafana/OpenTelemetry
+![Kakarot Root Causes and LLM Gateway](assets/screenshot-gateway.png)
 
-### Frontend dashboard
+---
 
-The Vite + React + TypeScript dashboard in `frontend/` connects to the campaign and observability APIs. It uses a black, white, and lime palette built around the Kakarot wordmark, pairs Inter headings and body text with IBM Plex Mono telemetry, and includes:
+## What Kakarot Can Do Now
 
-- Ambient React Bits `PatternWaves` silk canvas behind the workspace, tuned to the Kakarot palette with cursor interaction and an edge fade.
-- React Bits-inspired Magic Bento surfaces: KPI tiles, expandable panels, and telemetry boxes track the pointer with a lime edge glow, a cursor spotlight, and a click wave.
-- Campaign overview KPIs that double as filters, plus campaign search (⌘/Ctrl+K), status filters, and last-sync telemetry.
-- Progressive 3-step campaign launcher (`Target URL` with example placeholder, Load Goal presets with `step_ramp` probing, plain-English test-account sign-in or `env:` refs, and optional Postman Collection `.json` upload).
-- Expandable campaign cards with discovery, approval/rejection, retry, cancellation, and confirmed deletion controls (active runs must be cancelled first).
-- Application map, proposed scenarios/personas/workflow dependencies, rejected hallucination evidence, concurrent user capacity ladder (`recommended_max_concurrent_users` and breaking point), status-code breakdowns, validation checks, and user-friendly AI reports with **PDF** and **JSON** export.
-- LLM provider health, circuit-breaker states, request metrics, and per-provider latency/fallback telemetry.
-- Pulse confirmation for consequential actions, in-place card expansion, blurred crossfade icons, and pull-to-refresh past the top edge.
+### 1. Autonomous Discovery & Application Mapping (`app/agents/discovery/`)
+- **Playwright Browser Crawling (`WebsiteExplorer`):** Crawls pages strictly within `Target.allowed_domains`, handles authenticated sign-in during discovery (`login_credential`), and extracts `<form>` fields as well as standalone SPA `<input>`, `<select>` (with option lists), and `<textarea>` controls.
+- **Network & Postman Seeding (`NetworkObserver`, `postman_parser.py`):** Captures XHR/fetch traffic and WebSocket connections while filtering out third-party noise (analytics, external BaaS sockets) outside `allowed_domains`. Optionally imports **Postman Collection v2.0/v2.1 `.json`** files and OpenAPI specs.
+- **Anti-Hallucination Grounding (`ApplicationMapper`):** Validates every discovered page, endpoint, and WebSocket against observed evidence and strips invented surfaces.
 
-Run the dashboard in development mode from `frontend/` while the backend is running:
+### 2. Grounded Test & Persona Planning (`app/agents/planning/`)
+- **Scenario & Workflow Generation (`PlanningEngine`):** Produces functional, positive, negative, edge-case, and load scenarios ordered by topological `WorkflowDependency` rules.
+- **Behavioral Personas & Bounded Workload:** Assigns distinct user personas (`credential_role`, virtual user share, RPS share) and clamps total concurrency/throughput/duration strictly within `Target` safety caps.
 
-```powershell
-npm install
-npm run dev
-```
+### 3. Multi-Engine Execution & Capacity Probing (`app/execution/`)
+- **Browser Worker (`BrowserExecutionWorker`):** Launches isolated Playwright contexts per authenticated persona, supports modal/drawer sign-in triggers, smart `<select>` handling, `localStorage`/`sessionStorage` JWT extraction, and cookie harvesting.
+- **HTTP Step-Ramp Worker (`HttpLoadWorker`):** Executes concurrent `httpx` traffic (`step_ramp` across 25% → 50% → 75% → 100% stages, or `steady` load) with per-persona Bearer tokens/cookies and RPS pacing up to `500` VUs / `200` RPS.
+- **WebSocket Worker (`WebSocketWorker`):** Verifies WebSocket handshakes, message sends, and connection latency within `allowed_domains`.
+- **Capacity Profiling (`ExecutionCoordinator`):** Computes `CapacityProfile` (`recommended_max_concurrent_users`, `breaking_point_users`, per-stage `p95` latency and error rates) alongside `p50`/`p95`/`p99` metrics and accurate `ui_ok` vs. HTTP status breakdowns.
 
-Vite serves the dashboard at `http://localhost:5173` and proxies `/api` requests to `http://127.0.0.1:8000`. For a separately hosted API, set `VITE_API_BASE_URL` in a local `frontend/.env` file and add the dashboard origin to `CORS_ORIGINS` in `backend/.env`.
+### 4. Security, Auth & Safety Guardrails (`app/agents/safety.py`, `app/api/dependencies.py`, `app/campaigns/secrets_crypto.py`)
+- **Pre-Execution Safety Gate:** Requires non-empty `allowed_domains`, explicit opt-in (`allow_production=True`) for production targets, and strict workload/URL scope checks.
+- **SSRF Protection:** Always blocks cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`, link-local IPs) and automatically blocks loopback/private/internal targets when `APP_ENV=production`.
+- **Encrypted Credential Vault (`campaign_secrets`):** Test-account credentials entered in the UI are encrypted at rest with **Fernet** (`cryptography`), stored separately from LangGraph checkpoints, cascade-deleted with the campaign, and never returned in API responses or reports.
+- **Authentication & User Isolation:** Supports zero-prompt **Anonymous Supabase Auth** (or Google/Email OAuth) plus optional `APP_API_KEY` header authentication, isolating campaigns per `owner_id` and enforcing `MAX_ACTIVE_CAMPAIGNS_PER_USER`.
 
-## Deployment
+### 5. Deterministic Validation & Reporting (`app/analysis/`)
+- **Deterministic Validator:** Checks execution coverage, `5xx` errors, overall error rate thresholds, negative/edge-case handling, endpoint `p95` latency SLOs, and WebSocket health.
+- **AI Report Generator + PDF Export:** Produces executive summaries, key findings, bottlenecks, root causes, and actionable fixes (with deterministic fallback if LLM providers are unavailable), plus one-click **PDF** (`jsPDF` lazy-loaded on export) and **JSON** downloads.
 
-There is no cloud deployment configuration in this repository yet. For a first hosted version, deploy the dashboard as a Netlify static site and the FastAPI service as a separate Render web service. Keep the dashboard separate from the application you want Kakarot to test (for example, deploy Kakarot to a new Netlify site instead of replacing `meowth-smart.netlify.app`).
+### 6. Multi-Provider LLM Gateway & Resilient Checkpointing (`app/llm/`, `app/campaigns/`)
+- Routes requests across **Groq**, **Google Gemini**, **OpenRouter**, and **Cloudflare Workers AI** with automatic fallback, exponential backoff with jitter, per-provider circuit breakers (`CLOSED` / `OPEN` / `HALF_OPEN`), and JSON repair.
+- Persists LangGraph workflow state in SQLite WAL mode (`AsyncSqliteSaver`), prevents duplicate starts/approvals via `BEGIN IMMEDIATE` CAS transitions + per-campaign locks, and supports `/cancel`, `/retry`, and startup recovery.
 
-This setup is for a **single-instance pilot**. Kakarot currently stores campaign records and LangGraph checkpoints in the same SQLite database. The backend must use durable storage and run as one instance; the current code is not ready to scale across API instances or separate workers.
+---
 
-### 1. Push the repository to Git
+## How to Use Kakarot
 
-Push this repository to GitHub or another Git provider that both Netlify and Render can access. Keep `.env` files, provider keys, and test-account credentials out of Git.
+1. **Create a Campaign:** Expand **Launch New Testing Campaign** on the dashboard, enter your **Website URL** (e.g. `https://staging.example.com`) and what you want to verify (or pick an objective preset).
+2. **Choose Capacity Goal:** Pick **Quick Smoke** (`5 users · 15s`), **Capacity Probe** (`25 users · 30s`), **Heavy Stress** (`60 users · 45s`), or **Custom Limits** (`1–500` VUs, `1–200` RPS). Keep **Step-ramp to find capacity limit** checked to discover your breaking point.
+3. **Add Sign-In Accounts *(optional)*:** Toggle **This website requires login / sign-in** if your app has authentication. Label each **Role** (e.g. `customer`, `bidder`, `admin`) and enter test credentials (or an `env:VAR_NAME` reference).
+4. **Import API Specs *(optional)*:** Open **Advanced Options, Postman & OpenAPI Import** to upload a Postman `.json` collection, link an OpenAPI spec, or add extra **Allowed Domains** (for separate API hosts).
+5. **Run Discovery:** Open your campaign card and click **Start Discovery**. Kakarot explores the site and pauses at `awaiting_approval`.
+6. **Review & Approve:** Inspect **App Map & Test Plan** (pages, endpoints, personas, scenarios), then pulse **Approve & Execute** twice to confirm launch.
+7. **Read Results & Export:** Once finished, check **Safety & Load Telemetry** and **Validation & AI Report** for your **Safe Concurrent Users** limit, breaking point, findings, and click **Export PDF** or **Download JSON**.
 
-### 2. Deploy the backend on Render
+---
 
-In the [Render Dashboard](https://dashboard.render.com/), create a **Web Service** connected to this repository and set:
-
-| Setting | Value |
-| --- | --- |
-| Root directory | `backend` |
-| Runtime | Python 3 |
-| Build command | `pip install -r requirements.txt && python -m playwright install --with-deps chromium` |
-| Start command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
-| Health check path | `/health` |
-
-Add these values in the Render service's Environment settings, replacing the example origin with the actual dashboard URL:
+## Architecture & Workflow Lifecycle
 
 ```text
-APP_ENV=production
-DEBUG=false
-DATABASE_PATH=/var/data/kakarot.db
-CORS_ORIGINS=https://<your-kakarot-site>.netlify.app
-LLM_FALLBACK_PROVIDERS=gemini,openrouter,cloudflare
+React + Vite Dashboard (Vercel)
+        │  Supabase JWT (Authorization: Bearer ...)
+        ▼
+FastAPI + LangGraph Backend (Oracle Cloud VM · Docker + Caddy HTTPS)
+        │
+        ├── POST /campaigns              ──► Save Target + encrypted campaign_secrets
+        ├── POST /campaigns/{id}/discover ─► Discovery (Playwright + Network + Postman)
+        │                                       └─► ApplicationMapper → PlanningEngine
+        ├── GET  /campaigns/{id}/plan    ◄── Human Approval Gate (awaiting_approval)
+        ├── POST /campaigns/{id}/approve ──► Safety Gate (Scope, SSRF, Bounds)
+        │                                       └─► Browser + HTTP Step-Ramp + WS Workers
+        │                                              └─► Validator → AI Report
+        └── GET  /campaigns/{id}/report  ──► Validation Gates + CapacityProfile + PDF/JSON
 ```
 
-Add at least one provider key there as a secret, such as `GROQ_API_KEY`. Add any test-account environment variables there too; the campaign form should contain only references such as `env:KAKAROT_BIDDER_A`, never passwords or API keys.
+---
 
-Attach a Render persistent disk mounted at `/var/data`. Render's filesystem is otherwise ephemeral, and its free web services do not support persistent disks. A disk-backed service is limited to one instance, which matches Kakarot's current SQLite design. Do not add replicas or autoscaling. See [Render persistent disks](https://render.com/docs/disks) and [Render's free-service limits](https://render.com/docs/free).
+## Tech Stack
 
-After the first deploy, open `https://<your-api>.onrender.com/health`; it should return HTTP 200. The API docs are at `https://<your-api>.onrender.com/docs`.
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Framer Motion, Lucide Icons, `jsPDF`, `@supabase/supabase-js`
+- **Backend & Orchestration:** Python 3.12, FastAPI, Pydantic v2, LangGraph (`langgraph-checkpoint-sqlite`), `aiosqlite` (SQLite WAL), `PyJWT`, `cryptography`
+- **Execution Engines:** Playwright (Chromium), `httpx`, `websockets`
+- **LLM Providers:** Groq, Google Gemini, OpenRouter, Cloudflare Workers AI
+- **Deployment:** Vercel (Frontend CDN), Oracle Cloud VM + Docker + Caddy (HTTPS Backend), GitHub Actions + OCIR (Multi-Arch CI/CD), Supabase Auth
+- **Testing:** `pytest`, `pytest-asyncio` (**132 automated backend tests**)
 
-### 3. Deploy the dashboard on Netlify
+---
 
-In the [Netlify Dashboard](https://app.netlify.com/), create a **new site** from the same Git repository and set:
+## Local Development Setup
 
-| Setting | Value |
-| --- | --- |
-| Base directory | `frontend` |
-| Build command | `npm run build` |
-| Publish directory | `dist` |
+### Prerequisites
+- **Python 3.11+** (tested on `3.12.2`)
+- **Node.js 20+** and `npm`
+- At least one LLM provider API key (Groq, Gemini, OpenRouter, or Cloudflare)
 
-In the site's environment variables, set `VITE_API_BASE_URL` to `https://<your-api>.onrender.com`, then deploy or trigger a new deploy. Vite embeds this value into the frontend bundle during the build, so changing it requires a rebuild. Update the backend's `CORS_ORIGINS` to the final Netlify site origin, with no trailing slash.
+### 1. Backend (`backend/`)
 
-### 4. Verify the hosted setup
-
-Open the Netlify dashboard URL, confirm its API health indicator is green, and create a low-limit staging campaign against an authorized target. Review the discovered map and plan before approving execution. Use production mode only for targets you own or are explicitly authorized to test, and start with conservative VU, RPS, and duration limits.
-
-### Storage and scaling limits
-
-- Keep the Render API service at one instance while `DATABASE_PATH` points to SQLite on a persistent disk. A local SQLite file cannot be shared safely by multiple service instances.
-- Render persistent disks require a paid web service and prevent scaling that service to multiple instances. Free web services also spin down after inactivity, so they are not suitable for reliable, durable campaign processing.
-- PostgreSQL is not a database URL that can be enabled by changing an environment variable: the campaign repository and LangGraph checkpointer currently use SQLite. Moving to multiple API instances requires migrating both persistence layers and replacing the in-process campaign task manager and locks with shared infrastructure.
-- The backend generates browser and test traffic from its own service. Confirm the host permits outbound HTTPS and has enough CPU and memory for the browser and the campaign limits you configure.
-
-Platform references: [Netlify Vite deployment](https://docs.netlify.com/build/frameworks/framework-setup-guides/vite/), [Netlify build environment variables](https://docs.netlify.com/build/configure-builds/environment-variables/), [Render FastAPI deployment](https://render.com/docs/deploy-fastapi), and [Render persistent disks](https://render.com/docs/disks).
-
-## Getting started
-
-### Requirements
-
-- Python 3.11 or newer (tested on Python 3.12.2)
-- An API key for at least one supported LLM provider (optional to boot the API, required for provider-backed LLM generation)
-
-### Windows PowerShell
-
+**Windows PowerShell:**
 ```powershell
 cd backend
 py -m venv .venv
@@ -193,20 +149,7 @@ python -m playwright install chromium
 Copy-Item .env.example .env
 ```
 
-Edit `backend/.env` and add the credentials for the provider(s) you want to use. Keep `.env` private; it is excluded from Git.
-
-For authenticated test accounts, add one environment entry per account, for example `KAKAROT_BIDDER_A='{"username":"test-a@example.com","password":"..."}'`. In the campaign form, add a credential reference with role `bidder_a` and value `env:KAKAROT_BIDDER_A`. The planner assigns one matching account to each authenticated persona, and the executor keeps each account in a separate browser and HTTP session. One credential role supports one authenticated virtual user, so add a separate test account for each concurrent authenticated user you need. Discovery captures form selectors for the login flow; if it cannot find a login form or your site uses a nonstandard sign-in flow, the browser run reports a login failure and the flow needs explicit observed UI steps. Use dedicated test accounts and never submit real user credentials.
-
-Start the API from the `backend` directory:
-
-```powershell
-uvicorn app.main:app --reload
-```
-
-The API runs at `http://127.0.0.1:8000` and interactive Swagger docs are at `http://127.0.0.1:8000/docs`.
-
-### macOS / Linux
-
+**macOS / Linux:**
 ```bash
 cd backend
 python3 -m venv .venv
@@ -216,20 +159,47 @@ python -m playwright install chromium
 cp .env.example .env
 ```
 
-Add provider credentials to `backend/.env`, then run:
-
-```bash
+Edit `backend/.env` with at least one LLM key (leave `APP_API_KEY`, `SUPABASE_URL`, and `SUPABASE_JWT_SECRET` empty for frictionless local open dev mode), then start FastAPI:
+```powershell
 uvicorn app.main:app --reload
 ```
+Backend runs at `http://127.0.0.1:8000` (Swagger docs at `http://127.0.0.1:8000/docs`).
 
-## API routes
+### 2. Frontend (`frontend/`)
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Vite serves the dashboard at `http://localhost:5173` and proxies `/api` requests to `http://127.0.0.1:8000`.
+
+---
+
+## Cloud Deployment (Vercel + Oracle Cloud + GitHub Actions)
+
+Kakarot includes production deployment files for running the static SPA on **Vercel** and the Playwright-capable FastAPI backend in a single container behind **Caddy HTTPS** on **Oracle Cloud**:
+
+- [`backend/Dockerfile`](backend/Dockerfile) & [`backend/.dockerignore`](backend/.dockerignore) — Packages Python 3.12, dependencies, Playwright Chromium, and single-worker Uvicorn (`--workers 1` for SQLite + in-process campaign locks).
+- [`docker-compose.yml`](docker-compose.yml) — Runs `kakarot-api` (with persistent `./data:/app/data:Z` for Oracle Linux SELinux compatibility) and `caddy:2-alpine` on ports `80`/`443`.
+- [`Caddyfile`](Caddyfile) — Terminates automatic Let's Encrypt HTTPS for `{$KAKAROT_DOMAIN}` and proxies to `kakarot-api:8000`.
+- [`.github/workflows/deploy-backend.yml`](.github/workflows/deploy-backend.yml) — Builds multi-architecture (`linux/amd64,linux/arm64`) images remotely in GitHub Actions, pushes to **Oracle Container Registry (OCIR)**, and deploys to `/opt/kakarot` on the Oracle VM.
+
+### Deployment Checklist
+1. **Oracle VM:** Open TCP `80` and `443` in OCI VCN Security List and VM firewall (`firewalld`/`iptables`), point an `A` record to your VM IP, install Docker + Compose, and populate `/opt/kakarot/.env` (`KAKAROT_DOMAIN`, `KAKAROT_IMAGE`, `APP_ENV=production`, `DEBUG=false`, `DATABASE_PATH=/app/data/kakarot.db`, `KAKAROT_SECRET_KEY`, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`, `CORS_ORIGINS`, and LLM keys).
+2. **GitHub Actions Secrets:** Configure `OCIR_REGISTRY`, `OCIR_REPO_PREFIX`, `OCIR_USERNAME`, `OCIR_TOKEN`, `OCI_VM_HOST`, `OCI_VM_USER`, and `OCI_SSH_KEY` (plus optional repo variable `OCI_DOCKER_PLATFORM=linux/amd64` on x86 VMs for faster native builds).
+3. **Supabase Auth:** Enable **Allow anonymous sign-ins** (and/or Google OAuth) in Supabase → Authentication → Sign In / Providers, and configure your Vercel URL under **URL Configuration**.
+4. **Vercel Frontend:** Import the repo with **Root Directory** = `frontend`, Framework = `Vite`, and set `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`.
+
+---
+
+## API Routes
 
 ### Health & LLM Gateway
 
 | Route | Purpose |
 | --- | --- |
 | `GET /` | Basic service information |
-| `GET /api/v1/health`, `GET /health` | Backend health check |
+| `GET /api/v1/health`, `GET /health` | Public health check (reports `auth_mode`: `supabase`, `api_key`, or `open`) |
 | `POST /api/v1/llm/generate` | Generate text through the LLM gateway |
 | `POST /api/v1/llm/generate-structured` | Generate schema-validated JSON with automatic repair |
 | `GET /api/v1/llm/providers/health` | Provider and circuit-breaker status |
@@ -241,80 +211,100 @@ uvicorn app.main:app --reload
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/v1/campaigns` | Create a new testing campaign for a `Target` (`201`) |
-| `GET /api/v1/campaigns` | List all campaigns |
+| `POST /api/v1/campaigns` | Create a campaign for a `Target` and encrypted `test_accounts` (`201`) |
+| `GET /api/v1/campaigns` | List campaigns owned by the current user |
 | `GET /api/v1/campaigns/{campaign_id}` | Get campaign metadata, status, stage, and retry count |
+| `DELETE /api/v1/campaigns/{campaign_id}` | Delete an inactive campaign, checkpoints, and vault secrets |
 | `POST /api/v1/campaigns/{campaign_id}/discover` | Start background discovery and planning (`202`) |
 | `GET /api/v1/campaigns/{campaign_id}/plan` | Inspect `ApplicationMap`, scenarios, personas, dependencies, and workload |
 | `POST /api/v1/campaigns/{campaign_id}/approve` | Approve (`202` async execution) or reject (`200`) a paused campaign |
 | `POST /api/v1/campaigns/{campaign_id}/retry` | Retry a failed or interrupted campaign from its last checkpoint (`202`) |
 | `POST /api/v1/campaigns/{campaign_id}/cancel` | Cancel an active campaign and mark it `interrupted` |
-| `GET /api/v1/campaigns/{campaign_id}/results` | Inspect safety check and execution telemetry results |
-| `GET /api/v1/campaigns/{campaign_id}/report` | Inspect validation summary and final AI-generated report |
+| `GET /api/v1/campaigns/{campaign_id}/results` | Inspect safety check, execution telemetry, and `CapacityProfile` |
+| `GET /api/v1/campaigns/{campaign_id}/report` | Inspect validation gates and final AI-generated report |
+
+---
 
 ## Configuration
 
-The main settings are in `backend/.env.example`:
+All environment settings are documented in [`backend/.env.example`](backend/.env.example):
 
 | Setting | Description |
 | --- | --- |
-| `DEFAULT_LLM_PROVIDER` | Provider selected when a request does not specify one |
-| `LLM_FALLBACK_PROVIDERS` | Comma-separated fallback provider order |
-| `LLM_MAX_RETRIES` | Number of retries for retryable provider failures |
-| `LLM_RETRY_INITIAL_DELAY` | Initial exponential backoff delay in seconds |
-| `LLM_RETRY_MAX_DELAY` | Maximum backoff delay in seconds |
-| `LLM_RETRY_JITTER` | Boolean equal jitter (`true`/`false`) or fractional jitter ratio (e.g. `0.2`) |
-| `LLM_CIRCUIT_FAILURE_THRESHOLD` | Failures before opening a provider circuit breaker |
-| `LLM_CIRCUIT_COOLDOWN_SECONDS` | Cooldown before probing an open circuit |
-| `LLM_REQUEST_TIMEOUT_SECONDS` | HTTP client timeout for LLM provider calls |
-| `DATABASE_PATH` | SQLite database path for campaigns and LangGraph checkpoints |
-| `CAMPAIGN_DISCOVERY_TIMEOUT_SECONDS` | Timeout for background discovery/planning runs |
-| `CAMPAIGN_AUTO_RECOVER_ON_STARTUP` | Automatically resume interrupted campaigns on server restart |
-| `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `GOOGLE_AI_STUDIO_API_KEY` | Provider credentials (only configured providers are registered) |
+| `APP_ENV`, `DEBUG` | Runtime environment (`development` vs `production`) and FastAPI debug flag |
+| `SUPABASE_URL`, `SUPABASE_JWT_SECRET` | Supabase project URL (JWKS) and optional HS256 secret for user authentication |
+| `MAX_ACTIVE_CAMPAIGNS_PER_USER` | Maximum simultaneous active campaigns per user (`2` by default) |
+| `APP_API_KEY` | Optional shared API key (`X-Kakarot-Key` / Bearer) for automation or private deployments |
+| `KAKAROT_SECRET_KEY` | Passphrase/Fernet key used to encrypt `campaign_secrets` at rest |
+| `BLOCK_PRIVATE_NETWORK_TARGETS` | Override SSRF private/loopback blocking (`true` automatically when `APP_ENV=production`) |
+| `CORS_ORIGINS` | Comma-separated allowed frontend origins (e.g. your Vercel URL) |
+| `DATABASE_PATH` | SQLite database path for campaigns, encrypted secrets, and LangGraph checkpoints |
+| `DEFAULT_LLM_PROVIDER`, `LLM_FALLBACK_PROVIDERS` | Primary provider (`groq`) and comma-separated fallback order |
+| `GROQ_API_KEY`, `GOOGLE_AI_STUDIO_API_KEY`, `OPENROUTER_API_KEY`, `CLOUDFLARE_*` | LLM provider credentials |
+| `LLM_MAX_RETRIES`, `LLM_CIRCUIT_*`, `LLM_REQUEST_TIMEOUT_SECONDS` | Gateway retry, circuit-breaker, and HTTP timeout controls |
+| `CAMPAIGN_DISCOVERY_TIMEOUT_SECONDS`, `CAMPAIGN_AUTO_RECOVER_ON_STARTUP` | Discovery execution timeout and startup checkpoint recovery toggle |
+
+---
 
 ## Tests
 
-From `backend`, run the automated suite with:
-
+From `backend/`:
 ```powershell
 python -m pytest -v
 ```
+**132 automated backend tests** cover the LLM gateway, circuit breakers, structured output repair, target & safety/SSRF guardrails, Postman parsing, encrypted secret vault, Supabase JWT isolation & active-run quotas, Playwright discovery/workflow execution, step-ramp capacity aggregation, validation, and AI reporting.
 
-All automated tests live under `backend/tests/` (**120 tests** covering LLM gateway/providers, circuit breaker, structured output, target validation, website explorer, application mapper, campaign persistence, concurrency/failure/checkpoint recovery, planning engine, execution workers, and validation/reporting).
+From `frontend/`:
+```powershell
+npm run build
+```
+Runs strict TypeScript checking (`tsc -b`) and builds the production bundle (`dist/`).
 
-## Repository layout
+---
+
+## Repository Layout
 
 ```text
-assets/                     Project branding
+.github/workflows/
+  deploy-backend.yml        Remote multi-arch Docker build (OCIR) & VM deploy workflow
+assets/                     Logo and dashboard screenshots
 backend/
+  Dockerfile                Backend container image with Playwright Chromium
+  .dockerignore             Excludes local venv, .env, DBs, and tests from Docker builds
   app/
     agents/
-      core/                 LangGraph state, nodes, and campaign graph
-      discovery/            Playwright explorer, network observer, application mapper
+      core/                 LangGraph state, scope-filtered discovery/execution nodes, graph
+      discovery/            Playwright explorer, network observer, Postman parser, mapper
       planning/             Scenario & persona planning engine and grounding
-      schemas/              Target, discovery, application, scenario, persona, planning, execution, analysis schemas
-      safety.py             Deterministic pre-execution safety gate and domain guards
+      schemas/              Target, discovery, application, scenario, persona, execution, analysis
+      safety.py             Deterministic safety gate, allowed-domains & SSRF guardrails
     analysis/               Deterministic validator and LLM report generator
-    api/routes/             FastAPI endpoints (health, llm, providers, campaigns)
-    campaigns/              SQLite database, atomic repository, service, task manager
-    core/                   Configuration, logging, and request ID context
-    execution/              Credential resolver, browser, HTTP, and WebSocket workers & coordinator
+    api/
+      dependencies.py       Supabase JWT + API key auth dependency
+      routes/               FastAPI endpoints (health, llm, providers, campaigns)
+    campaigns/              SQLite database, encrypted secrets vault, repository, service, task manager
+    core/                   Settings, logging, and request ID middleware
+    execution/              Credential resolver, browser, HTTP step-ramp, and WebSocket workers
     llm/                    Gateway, providers, retries, circuit breaker, structured output, metrics
-  tests/                    Backend automated pytest suite
-docs/                       Project documentation
-frontend/                   Vite, React, TypeScript campaign and observability dashboard
+  tests/                    132 automated backend pytest cases
+frontend/
+  src/
+    api/client.ts           Session-aware API client (Supabase Bearer + API key fallback)
+    components/             AuthGate, CreateCampaignForm, CampaignDetail, GatewayObservabilityPanel
+    lib/supabase.ts         Supabase client initialization
+    utils/pdfReport.ts      Lazy-loaded jsPDF report generator
+Caddyfile                   Automatic HTTPS reverse proxy configuration
+docker-compose.yml          Production backend + Caddy composition
 ```
 
-## Development principles
+---
+
+## Development Principles
 
 - Let AI help explore, plan, and interpret; use deterministic Python to execute traffic, enforce safety bounds, and validate outcomes.
 - Keep test runs bounded and target authorized test accounts and staging systems.
 - Require human review before executing generated scenarios.
 - Preserve evidence grounding: reject unverified endpoints, pages, or optimistic verdicts.
-
-## Contributing
-
-Kakarot is under active development. Before opening a pull request, describe the change and its current status, keep credentials out of commits, and run `python -m pytest -v` in `backend/`.
 
 ## License
 
