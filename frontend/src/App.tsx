@@ -129,32 +129,61 @@ export function App() {
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(!isSupabaseEnabled);
+  const [authInitError, setAuthInitError] = useState<string | null>(null);
   const [filter, setFilter] = useState<CampaignFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const ensureAnonymousSession = useCallback(async () => {
+    if (!supabase) return;
+    setAuthInitError(null);
+    const { data: existing } = await supabase.auth.getSession();
+    if (existing.session) {
+      setSession(existing.session);
+      setAuthReady(true);
+      return;
+    }
+
+    const { data, error } = await supabase.auth.signInAnonymously();
+    if (error) {
+      const msg = error.message.toLowerCase().includes("anonymous")
+        ? "Enable 'Allow anonymous sign-ins' in Supabase → Authentication → Sign In / Providers so users can enter without logging in."
+        : error.message;
+      setAuthInitError(msg);
+      setAuthReady(true);
+      return;
+    }
+    setSession(data.session);
+    setAuthReady(true);
+  }, []);
+
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    void supabase.auth.getSession().then(({ data }) => {
+
+    void (async () => {
       if (!active) return;
-      setSession(data.session);
-      setAuthReady(true);
-    });
+      await ensureAnonymousSession();
+    })();
+
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
       setSession(nextSession);
       setAuthReady(true);
-      if (!nextSession) {
+      if (nextSession) {
+        setAuthInitError(null);
+      } else {
         setCampaigns([]);
         setObservability(null);
       }
     });
+
     return () => {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, []);
+  }, [ensureAnonymousSession]);
 
   const loadDashboard = useCallback(async (silent = false) => {
     if (isSupabaseEnabled && !session) return;
@@ -329,7 +358,10 @@ export function App() {
       <MotionConfig reducedMotion="user">
         <>
           <KakarotBackdrop />
-          <AuthGate />
+          <AuthGate
+            initialError={authInitError}
+            onRetryAnonymous={ensureAnonymousSession}
+          />
         </>
       </MotionConfig>
     );
@@ -382,12 +414,6 @@ export function App() {
                 )}
               </AnimatePresence>
 
-              {session?.user?.email && (
-                <span className="hidden rounded-full border border-[var(--color-rule)] bg-[var(--color-paper-2)] px-3 py-1.5 text-xs text-[var(--color-ink-2)] sm:inline-block">
-                  {session.user.email}
-                </span>
-              )}
-
               <PulseConfirmButton
                 label="Refresh"
                 icon={<RefreshCw className="h-4 w-4" />}
@@ -396,13 +422,18 @@ export function App() {
                 onConfirm={loadDashboard}
               />
 
-              {session && (
-                <PulseConfirmButton
-                  label="Sign out"
-                  icon={<LogOut className="h-4 w-4" />}
-                  variant="ghost"
-                  onConfirm={handleSignOut}
-                />
+              {session?.user?.email && (
+                <>
+                  <span className="hidden rounded-full border border-[var(--color-rule)] bg-[var(--color-paper-2)] px-3 py-1.5 text-xs text-[var(--color-ink-2)] sm:inline-block">
+                    {session.user.email}
+                  </span>
+                  <PulseConfirmButton
+                    label="Sign out"
+                    icon={<LogOut className="h-4 w-4" />}
+                    variant="ghost"
+                    onConfirm={handleSignOut}
+                  />
+                </>
               )}
             </div>
           </header>
