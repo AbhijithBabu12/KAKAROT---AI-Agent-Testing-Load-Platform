@@ -295,6 +295,7 @@ frontend/
     utils/pdfReport.ts      Lazy-loaded jsPDF report generator
 Caddyfile                   Automatic HTTPS reverse proxy configuration
 docker-compose.yml          Production backend + Caddy composition
+LICENSE                     Apache License 2.0
 ```
 
 ---
@@ -308,4 +309,4 @@ docker-compose.yml          Production backend + Caddy composition
 
 ## License
 
-No license has been added yet. Until one is chosen, the repository does not grant standard open-source reuse rights.
+This project is licensed under the **Apache License, Version 2.0** — see the [`LICENSE`](LICENSE) file for details.
