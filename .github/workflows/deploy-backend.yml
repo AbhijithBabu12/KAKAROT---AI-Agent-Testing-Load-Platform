@@ -22,11 +22,15 @@ on:
           - linux/arm64
           - linux/amd64,linux/arm64
 
+permissions:
+  contents: read
+
 env:
   IMAGE_NAME: kakarot-backend
 
 jobs:
-  build-and-deploy:
+  build:
+    name: Build and Push Backend Image
     runs-on: ubuntu-latest
 
     steps:
@@ -37,7 +41,7 @@ jobs:
         id: target
         shell: bash
         run: |
-          PLATFORM="${{ github.event.inputs.platform || vars.OCI_DOCKER_PLATFORM || 'linux/amd64' }}"
+          PLATFORM="${{ inputs.platform || vars.OCI_DOCKER_PLATFORM || 'linux/amd64' }}"
           echo "platform=${PLATFORM}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
@@ -46,7 +50,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to Oracle Container Registry
+      - name: Log in to OCIR
         uses: docker/login-action@v3
         with:
           registry: ${{ secrets.OCIR_REGISTRY }}
@@ -66,39 +70,57 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Copy deployment configuration to Oracle VM
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.OCI_VM_HOST }}
-          username: ${{ secrets.OCI_VM_USER }}
-          key: ${{ secrets.OCI_VM_SSH_KEY }}
-          source: "docker-compose.yml,Caddyfile"
-          target: "/opt/kakarot"
+  deploy:
+    name: Deploy on Oracle VM
+    needs: build
+    runs-on: [self-hosted, Linux, X64, kakarot-server]
 
-      - name: Deploy backend on Oracle VM
-        uses: appleboy/ssh-action@v1.2.0
+    # Never deploy from a non-main branch.
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Copy deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+
+          cp docker-compose.yml /opt/kakarot/docker-compose.yml
+          cp Caddyfile /opt/kakarot/Caddyfile
+
+      - name: Log in to OCIR and deploy
         env:
           OCIR_TOKEN: ${{ secrets.OCIR_TOKEN }}
           OCIR_USERNAME: ${{ secrets.OCIR_USERNAME }}
           OCIR_REGISTRY: ${{ secrets.OCIR_REGISTRY }}
-        with:
-          host: ${{ secrets.OCI_VM_HOST }}
-          username: ${{ secrets.OCI_VM_USER }}
-          key: ${{ secrets.OCI_VM_SSH_KEY }}
-          envs: OCIR_TOKEN,OCIR_USERNAME,OCIR_REGISTRY
-          script: |
-            set -e
+        shell: bash
+        run: |
+          set -euo pipefail
 
-            cd /opt/kakarot
+          cd /opt/kakarot
 
-            echo "$OCIR_TOKEN" | docker login "$OCIR_REGISTRY" \
-              -u "$OCIR_USERNAME" \
-              --password-stdin
+          echo "$OCIR_TOKEN" | docker login "$OCIR_REGISTRY" \
+            --username "$OCIR_USERNAME" \
+            --password-stdin
 
-            docker compose pull kakarot-api
+          docker compose config --quiet
 
-            docker compose up -d --remove-orphans
+          docker compose pull kakarot-api
 
-            docker image prune -f
+          docker compose up -d --remove-orphans
 
-            echo "Kakarot deployment completed."
+          docker image prune -f
+
+          echo "Kakarot deployment completed."
+
+      - name: Verify deployment
+        shell: bash
+        run: |
+          cd /opt/kakarot
+
+          docker compose ps
+
+          docker inspect --format='Backend health: {{.State.Health.Status}}' kakarot-api
